@@ -171,6 +171,16 @@ public partial class MainWindow : Window
         await MediaWebView.EnsureCoreWebView2Async(env);
         MediaWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
         MediaWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+        MediaWebView.CoreWebView2.ContainsFullScreenElementChanged += (_, _) =>
+        {
+            Dispatcher.Invoke(() =>
+            {
+                if (MediaWebView.CoreWebView2.ContainsFullScreenElement && !_isFullscreen)
+                {
+                    ApplyFullscreen(true);
+                }
+            });
+        };
         MediaWebView.CoreWebView2.WebMessageReceived += (_, args) =>
         {
             var raw = args.TryGetWebMessageAsString();
@@ -180,10 +190,66 @@ public partial class MainWindow : Window
             }
         };
 
-        // Inject Cardroid JS Media Bridge into every media page so play/pause/next/prev/seek/auto-next work reliably!
+        // Inject Cardroid JS Media Bridge into every media page so play/pause/next/prev/seek/fullscreen/auto-next work reliably!
         await MediaWebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(@"
             (function() {
                 let hookedVideo = null;
+                function ensureFsStyle() {
+                    if (document.getElementById('cardroid-fs-style')) return;
+                    const st = document.createElement('style');
+                    st.id = 'cardroid-fs-style';
+                    st.textContent = `
+                        html.cardroid-fs, html.cardroid-fs body {
+                            overflow: hidden !important;
+                            background: #000 !important;
+                        }
+                        html.cardroid-fs #masthead-container,
+                        html.cardroid-fs #secondary,
+                        html.cardroid-fs #below,
+                        html.cardroid-fs #related,
+                        html.cardroid-fs ytd-mini-guide-renderer,
+                        html.cardroid-fs tp-yt-app-drawer,
+                        html.cardroid-fs #guide {
+                            display: none !important;
+                        }
+                        html.cardroid-fs #movie_player,
+                        html.cardroid-fs .html5-video-player {
+                            position: fixed !important;
+                            top: 0 !important;
+                            left: 0 !important;
+                            right: 0 !important;
+                            bottom: 0 !important;
+                            width: 100vw !important;
+                            height: 100vh !important;
+                            max-width: 100vw !important;
+                            max-height: 100vh !important;
+                            z-index: 2147483647 !important;
+                            background: #000 !important;
+                        }
+                        html.cardroid-fs .html5-video-container {
+                            width: 100vw !important;
+                            height: 100vh !important;
+                        }
+                        html.cardroid-fs video.html5-main-video {
+                            width: 100vw !important;
+                            height: 100vh !important;
+                            left: 0 !important;
+                            top: 0 !important;
+                            object-fit: contain !important;
+                        }
+                    `;
+                    (document.head || document.documentElement).appendChild(st);
+                }
+                function isYouTubeWatch() {
+                    return location.hostname.includes('youtube.com') && location.pathname.startsWith('/watch');
+                }
+                function setYoutubeCinemaFs(enable) {
+                    ensureFsStyle();
+                    document.documentElement.classList.toggle('cardroid-fs', Boolean(enable));
+                    setTimeout(() => window.dispatchEvent(new Event('resize')), 60);
+                    setTimeout(() => window.dispatchEvent(new Event('resize')), 300);
+                    return document.documentElement.classList.contains('cardroid-fs');
+                }
                 function pickMedia() {
                     const vids = Array.from(document.querySelectorAll('video'));
                     const active = vids.find(v => v.readyState > 0 || v.src || v.currentSrc) || vids[0];
@@ -209,6 +275,10 @@ public partial class MainWindow : Window
                         hookEnded(v);
                         if (v.muted && !window.__cardroidUserMuted) v.muted = false;
                     }
+                    // If user navigated away from /watch back to YouTube home/search, exit cinema fs automatically
+                    if (document.documentElement.classList.contains('cardroid-fs') && !isYouTubeWatch()) {
+                        document.documentElement.classList.remove('cardroid-fs');
+                    }
                 }
                 setInterval(autoKickPlay, 900);
 
@@ -230,7 +300,8 @@ public partial class MainWindow : Window
                             currentTime: cur,
                             duration: dur,
                             title: document.title || '',
-                            url: location.href
+                            url: location.href,
+                            isCinemaFs: document.documentElement.classList.contains('cardroid-fs')
                         };
                     },
                     ensurePlaying: () => {
@@ -270,12 +341,16 @@ public partial class MainWindow : Window
                         const v = pickMedia();
                         if (v) v.currentTime = Math.max(0, sec);
                     },
+                    setCinemaFullscreen: (enable) => {
+                        if (isYouTubeWatch()) return setYoutubeCinemaFs(enable);
+                        return false;
+                    },
                     toggleFullscreen: () => {
-                        const btn = document.querySelector('.ytp-fullscreen-button, button[data-uia=""control-fullscreen-enter""], button[aria-label*=""Tela cheia""], button[aria-label*=""Fullscreen""]');
-                        if (btn) { btn.click(); return; }
-                        const v = pickMedia();
-                        if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
-                        else if (v) v.requestFullscreen().catch(()=>{});
+                        if (isYouTubeWatch()) {
+                            const next = !document.documentElement.classList.contains('cardroid-fs');
+                            return setYoutubeCinemaFs(next) ? 'cinema_on' : 'cinema_off';
+                        }
+                        return 'need_native_key';
                     },
                     toggleCaptions: () => {
                         const btn = document.querySelector('.ytp-subtitles-button, button[aria-label*=""Legenda""], button[aria-label*=""Subtitles""]');
@@ -550,7 +625,7 @@ public partial class MainWindow : Window
         ShowToast($"Tocando ({index + 1}/{_state.Queue.Count}): {item.Title}");
         await BroadcastStateAsync();
 
-        // Ensure playback starts cleanly right after navigation completes
+        // Ensure playback starts cleanly (and expand to Cinema Fullscreen when in YouTube video mode!)
         _ = Task.Run(async () =>
         {
             await Task.Delay(1800);
@@ -558,7 +633,15 @@ public partial class MainWindow : Window
             {
                 if (_mediaWebViewReady && _activeMediaVideoId == item.VideoId)
                 {
-                    try { await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.ensurePlaying()"); } catch { }
+                    try
+                    {
+                        await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.ensurePlaying()");
+                        if (item.Source == "youtube")
+                        {
+                            await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.setCinemaFullscreen(true)");
+                        }
+                    }
+                    catch { }
                 }
             });
         });
@@ -646,9 +729,29 @@ public partial class MainWindow : Window
 
             case "toggleFullscreen":
                 if (_mediaWebViewReady)
-                    await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.toggleFullscreen()");
+                {
+                    var res = await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.toggleFullscreen()");
+                    if (res.Contains("cinema_on"))
+                    {
+                        TvWebView.Visibility = Visibility.Collapsed;
+                        ShowToast("Tela Cheia Ativada");
+                    }
+                    else if (res.Contains("cinema_off"))
+                    {
+                        ShowToast("Tela Cheia Desativada");
+                    }
+                    else
+                    {
+                        // Real hardware 'F' key has a genuine user gesture for Netflix / Prime / Disney+!
+                        EnsureHostKeyboardFocus();
+                        _input.SendNamedKey("f");
+                    }
+                }
                 else
+                {
+                    EnsureHostKeyboardFocus();
                     _input.SendNamedKey("f");
+                }
                 break;
 
             case "toggleCaptions":
@@ -663,10 +766,14 @@ public partial class MainWindow : Window
                 {
                     TvWebView.Visibility = Visibility.Collapsed;
                     _state.Mode = "youtube";
+                    if (_mediaWebViewReady)
+                        await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.setCinemaFullscreen(true)");
                     ShowToast("Modo Vídeo em Tela Cheia");
                 }
                 else
                 {
+                    if (_mediaWebViewReady)
+                        await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.setCinemaFullscreen(false)");
                     TvWebView.Visibility = Visibility.Visible;
                     _state.Mode = "ytmusic";
                     ShowToast("Modo Palco Karaokê");
