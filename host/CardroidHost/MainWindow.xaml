@@ -12,10 +12,10 @@
         WindowStartupLocation="CenterScreen"
         KeyDown="Window_KeyDown">
     <Grid Background="#000000">
-        <!-- Layer 1: Full-screen PlayReady DRM Streaming & YouTube / YouTube Music Surface -->
-        <wv2:WebView2 x:Name="MediaWebView" Visibility="Collapsed" />
+        <!-- Layer 1: ALWAYS Visible (never Collapsed!) so YouTube/YT Music audio & JS bridge never stall -->
+        <wv2:WebView2 x:Name="MediaWebView" Visibility="Visible" />
 
-        <!-- Layer 2: Apple tvOS 14" 3:2 Hub, Karaoke Stage, Arcade & Settings -->
+        <!-- Layer 2: Apple tvOS 14" 3:2 Hub, Karaoke Stage, Arcade & Settings (sits on top when Visible) -->
         <wv2:WebView2 x:Name="TvWebView" Visibility="Visible" />
 
         <!-- Layer 3: Software Night Dimmer (works even over fullscreen Netflix/Prime/Disney+) -->

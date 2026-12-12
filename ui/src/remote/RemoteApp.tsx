@@ -81,6 +81,8 @@ export const RemoteApp: React.FC = () => {
   const [query, setQuery] = useState('');
   const [searching, setSearching] = useState(false);
   const [results, setResults] = useState<SearchResultItem[]>([]);
+  const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
+  const [localToast, setLocalToast] = useState<string | null>(null);
 
   // Remote Clickpad state
   const [padMode, setPadMode] = useState<'touchpad' | 'dpad'>('touchpad');
@@ -181,6 +183,11 @@ export const RemoteApp: React.FC = () => {
     void thumbTick;
     return state.nowPlaying.thumbKey ? transport.getCachedThumb(state.nowPlaying.thumbKey) : null;
   }, [state.nowPlaying.thumbKey, thumbTick]);
+
+  const flashToast = (text: string) => {
+    setLocalToast(text);
+    window.setTimeout(() => setLocalToast((cur) => (cur === text ? null : cur)), 1900);
+  };
 
   const openApp = (id: string) => {
     transport.haptic('medium');
@@ -356,6 +363,11 @@ export const RemoteApp: React.FC = () => {
           style={{ width: 290, height: 290, bottom: -80, right: -80, background: '#0a84ff' }}
         />
       </div>
+
+      {/* Local instant Apple HUD toast on MI 8 Lite */}
+      {localToast && (
+        <div className="remote-toast apple-glass-strong">{localToast}</div>
+      )}
 
       <div className="remote-root">
         {/* DYNAMIC ISLAND HEADER */}
@@ -597,18 +609,26 @@ export const RemoteApp: React.FC = () => {
                                 onClick={() => {
                                   transport.haptic('medium');
                                   transport.send('queue.add', { item, playNow: true });
+                                  flashToast(`Tocando: ${item.title.slice(0, 26)}`);
                                 }}
                               >
                                 <IconPlay size={11} /> Tocar
                               </button>
                               <button
                                 className="pill-btn subtle pressable"
+                                style={addedIds[item.videoId] ? { background: 'var(--apple-green)', color: '#000' } : undefined}
                                 onClick={() => {
                                   transport.haptic('light');
                                   transport.send('queue.add', { item, playNow: false });
+                                  setAddedIds((prev) => ({ ...prev, [item.videoId]: true }));
+                                  flashToast('Adicionado à fila!');
+                                  window.setTimeout(
+                                    () => setAddedIds((prev) => ({ ...prev, [item.videoId]: false })),
+                                    1600
+                                  );
                                 }}
                               >
-                                <IconPlus size={12} /> Fila
+                                {addedIds[item.videoId] ? '✓ Na fila' : <><IconPlus size={12} /> Fila</>}
                               </button>
                             </div>
                           </div>
@@ -691,6 +711,16 @@ export const RemoteApp: React.FC = () => {
                         }}
                       >
                         <IconNext size={20} />
+                      </button>
+                      <button
+                        className="np-ghost pressable"
+                        title="Alternar Vídeo / Palco Karaokê"
+                        onClick={() => {
+                          transport.haptic('light');
+                          transport.send('media.command', { action: 'toggleVideoView' });
+                        }}
+                      >
+                        <IconFullscreen size={18} />
                       </button>
                     </div>
                   </div>
@@ -880,8 +910,17 @@ export const RemoteApp: React.FC = () => {
                 </button>
               </div>
 
-              {/* Media Transport (-10s / Play / +10s) */}
+              {/* Media Transport (Prev / -10s / Play / +10s / Next) */}
               <div className="remote-transport-row">
+                <button
+                  className="remote-transport-btn pressable"
+                  onClick={() => {
+                    transport.haptic('light');
+                    transport.send('media.command', { action: 'prev' });
+                  }}
+                >
+                  <IconPrev size={20} />
+                </button>
                 <button
                   className="remote-transport-btn pressable"
                   onClick={() => {
@@ -889,7 +928,7 @@ export const RemoteApp: React.FC = () => {
                     transport.send('media.command', { action: 'seekDelta', value: -10 });
                   }}
                 >
-                  <IconSkipBack10 size={22} />
+                  <IconSkipBack10 size={21} />
                 </button>
                 <button
                   className="remote-transport-btn play pressable"
@@ -907,7 +946,16 @@ export const RemoteApp: React.FC = () => {
                     transport.send('media.command', { action: 'seekDelta', value: 10 });
                   }}
                 >
-                  <IconSkipFwd10 size={22} />
+                  <IconSkipFwd10 size={21} />
+                </button>
+                <button
+                  className="remote-transport-btn pressable"
+                  onClick={() => {
+                    transport.haptic('light');
+                    transport.send('media.command', { action: 'next' });
+                  }}
+                >
+                  <IconNext size={20} />
                 </button>
               </div>
 

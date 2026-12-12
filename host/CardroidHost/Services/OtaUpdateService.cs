@@ -38,7 +38,7 @@ public sealed class OtaManifest
 /// </summary>
 public sealed class OtaUpdateService : IDisposable
 {
-    public const string CurrentHostVersion = "1.1.0";
+    public const string CurrentHostVersion = "1.2.0";
     private const int ChunkBytes = 12 * 1024; // 12 KB raw -> ~16 KB base64 (Bluetooth-friendly!)
     private const int ChunkPaceMs = 35;
 
@@ -516,4 +516,5 @@ Remove-Item -Path $MyInvocation.MyCommand.Path -Force
 
     public void Dispose() => _http.Dispose();
 }
+
 

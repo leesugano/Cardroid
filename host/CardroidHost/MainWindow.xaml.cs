@@ -27,6 +27,8 @@ public partial class MainWindow : Window
     private bool _mediaWebViewReady;
     private bool _tvWebViewReady;
     private bool _isFullscreen;
+    private DateTime _lastTrackAdvanceUtc = DateTime.MinValue;
+    private string _activeMediaVideoId = "";
 
     private static readonly Dictionary<string, string> ServiceUrls = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -169,66 +171,135 @@ public partial class MainWindow : Window
         await MediaWebView.EnsureCoreWebView2Async(env);
         MediaWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
         MediaWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+        MediaWebView.CoreWebView2.WebMessageReceived += (_, args) =>
+        {
+            var raw = args.TryGetWebMessageAsString();
+            if (raw == "__cardroid_ended")
+            {
+                Dispatcher.Invoke(() => _ = HandleTrackEndedAsync());
+            }
+        };
 
-        // Inject Cardroid JS Media Bridge into every media page so play/pause/seek/auto-next work cleanly
+        // Inject Cardroid JS Media Bridge into every media page so play/pause/next/prev/seek/auto-next work reliably!
         await MediaWebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(@"
-            window.__cardroidMedia = {
-                getVideo: () => document.querySelector('video') || document.querySelector('audio'),
-                getStatus: () => {
-                    const v = window.__cardroidMedia.getVideo();
-                    if (!v) return { hasMedia: false };
-                    return {
-                        hasMedia: true,
-                        paused: v.paused,
-                        ended: v.ended,
-                        currentTime: isFinite(v.currentTime) ? v.currentTime : 0,
-                        duration: isFinite(v.duration) ? v.duration : 0,
-                        title: document.title || ''
-                    };
-                },
-                playPause: () => {
-                    const v = window.__cardroidMedia.getVideo();
-                    if (!v) return false;
-                    if (v.paused) v.play().catch(()=>{}); else v.pause();
-                    return !v.paused;
-                },
-                seekDelta: (delta) => {
-                    const v = window.__cardroidMedia.getVideo();
-                    if (v && isFinite(v.currentTime)) v.currentTime = Math.max(0, v.currentTime + delta);
-                },
-                seekTo: (sec) => {
-                    const v = window.__cardroidMedia.getVideo();
-                    if (v) v.currentTime = Math.max(0, sec);
-                },
-                toggleFullscreen: () => {
-                    const btn = document.querySelector('.ytp-fullscreen-button, button[data-uia=""control-fullscreen-enter""], button[aria-label*=""Tela cheia""], button[aria-label*=""Fullscreen""]');
-                    if (btn) { btn.click(); return; }
-                    const v = window.__cardroidMedia.getVideo();
-                    if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
-                    else if (v) v.requestFullscreen().catch(()=>{});
-                },
-                toggleCaptions: () => {
-                    const btn = document.querySelector('.ytp-subtitles-button, button[aria-label*=""Legenda""], button[aria-label*=""Subtitles""]');
-                    if (btn) btn.click();
-                },
-                ensureInputFocus: () => {
-                    const ae = document.activeElement;
-                    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
-                        return true;
-                    }
-                    const candidates = Array.from(document.querySelectorAll('input:not([type=""hidden""]):not([type=""checkbox""]):not([type=""radio""]):not([type=""submit""]):not([type=""button""]):not([disabled]), textarea:not([disabled])'));
-                    const visible = candidates.find(el => {
-                        const r = el.getBoundingClientRect();
-                        return r.width > 12 && r.height > 12 && getComputedStyle(el).visibility !== 'hidden';
-                    });
-                    if (visible) {
-                        visible.focus();
-                        if (visible.click) visible.click();
-                        return true;
-                    }
-                    return false;
+            (function() {
+                let hookedVideo = null;
+                function pickMedia() {
+                    const vids = Array.from(document.querySelectorAll('video'));
+                    const active = vids.find(v => v.readyState > 0 || v.src || v.currentSrc) || vids[0];
+                    return active || document.querySelector('audio');
                 }
-            };
+                function isAdPlaying() {
+                    return Boolean(document.querySelector('.ad-showing, .ad-interrupting'));
+                }
+                function hookEnded(v) {
+                    if (!v || v === hookedVideo) return;
+                    hookedVideo = v;
+                    v.addEventListener('ended', () => {
+                        if (!isAdPlaying()) {
+                            try { window.chrome?.webview?.postMessage('__cardroid_ended'); } catch(e) {}
+                        }
+                    });
+                }
+                function autoKickPlay() {
+                    const skipBtn = document.querySelector('.ytp-skip-ad-button, .ytp-ad-skip-button, .ytp-ad-skip-button-modern');
+                    if (skipBtn) { try { skipBtn.click(); } catch(e) {} }
+                    const v = pickMedia();
+                    if (v) {
+                        hookEnded(v);
+                        if (v.muted && !window.__cardroidUserMuted) v.muted = false;
+                    }
+                }
+                setInterval(autoKickPlay, 900);
+
+                window.__cardroidMedia = {
+                    getVideo: pickMedia,
+                    getStatus: () => {
+                        const v = pickMedia();
+                        if (!v) return { hasMedia: false };
+                        hookEnded(v);
+                        const ad = isAdPlaying();
+                        const dur = isFinite(v.duration) ? v.duration : 0;
+                        const cur = isFinite(v.currentTime) ? v.currentTime : 0;
+                        const nearEnd = !ad && dur > 8 && cur >= (dur - 0.85);
+                        return {
+                            hasMedia: true,
+                            isAd: ad,
+                            paused: v.paused,
+                            ended: (!ad && (v.ended || nearEnd)),
+                            currentTime: cur,
+                            duration: dur,
+                            title: document.title || '',
+                            url: location.href
+                        };
+                    },
+                    ensurePlaying: () => {
+                        const v = pickMedia();
+                        if (v) {
+                            v.muted = false;
+                            v.play().catch(()=>{});
+                            return true;
+                        }
+                        return false;
+                    },
+                    playPause: () => {
+                        const v = pickMedia();
+                        if (!v) return false;
+                        if (v.paused) v.play().catch(()=>{}); else v.pause();
+                        return !v.paused;
+                    },
+                    next: () => {
+                        const btn = document.querySelector(
+                            'ytmusic-player-bar tp-yt-paper-icon-button.next-button, ytmusic-player-bar .next-button, .ytp-next-button, button[aria-label*=""Próxima""], button[aria-label*=""Next""]'
+                        );
+                        if (btn) { btn.click(); return true; }
+                        return false;
+                    },
+                    prev: () => {
+                        const btn = document.querySelector(
+                            'ytmusic-player-bar tp-yt-paper-icon-button.previous-button, ytmusic-player-bar .previous-button, .ytp-prev-button, button[aria-label*=""Anterior""], button[aria-label*=""Previous""]'
+                        );
+                        if (btn) { btn.click(); return true; }
+                        return false;
+                    },
+                    seekDelta: (delta) => {
+                        const v = pickMedia();
+                        if (v && isFinite(v.currentTime)) v.currentTime = Math.max(0, v.currentTime + delta);
+                    },
+                    seekTo: (sec) => {
+                        const v = pickMedia();
+                        if (v) v.currentTime = Math.max(0, sec);
+                    },
+                    toggleFullscreen: () => {
+                        const btn = document.querySelector('.ytp-fullscreen-button, button[data-uia=""control-fullscreen-enter""], button[aria-label*=""Tela cheia""], button[aria-label*=""Fullscreen""]');
+                        if (btn) { btn.click(); return; }
+                        const v = pickMedia();
+                        if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+                        else if (v) v.requestFullscreen().catch(()=>{});
+                    },
+                    toggleCaptions: () => {
+                        const btn = document.querySelector('.ytp-subtitles-button, button[aria-label*=""Legenda""], button[aria-label*=""Subtitles""]');
+                        if (btn) btn.click();
+                    },
+                    ensureInputFocus: () => {
+                        const ae = document.activeElement;
+                        if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+                            return true;
+                        }
+                        const candidates = Array.from(document.querySelectorAll('input:not([type=""hidden""]):not([type=""checkbox""]):not([type=""radio""]):not([type=""submit""]):not([type=""button""]):not([disabled]), textarea:not([disabled])'));
+                        const visible = candidates.find(el => {
+                            const r = el.getBoundingClientRect();
+                            return r.width > 12 && r.height > 12 && getComputedStyle(el).visibility !== 'hidden';
+                        });
+                        if (visible) {
+                            visible.focus();
+                            if (visible.click) visible.click();
+                            return true;
+                        }
+                        return false;
+                    }
+                };
+            })();
         ");
 
         _mediaWebViewReady = true;
@@ -441,8 +512,10 @@ public partial class MainWindow : Window
     private async Task PlayQueueIndexAsync(int index)
     {
         if (index < 0 || index >= _state.Queue.Count) return;
+        _lastTrackAdvanceUtc = DateTime.UtcNow;
         _state.QueueIndex = index;
         var item = _state.Queue[index];
+        _activeMediaVideoId = item.VideoId;
 
         _state.NowPlaying = new NowPlayingState
         {
@@ -457,9 +530,9 @@ public partial class MainWindow : Window
             DurationSec = 0
         };
 
-        var url = item.Source == "ytmusic"
-            ? $"https://music.youtube.com/watch?v={item.VideoId}"
-            : $"https://www.youtube.com/watch?v={item.VideoId}";
+        // Always play queue items via youtube.com/watch?v=... — supports 100% of BOTH YouTube Music
+        // songs AND karaoke/live/YouTube videos (whereas music.youtube.com blocks non-music videos!)
+        var url = $"https://www.youtube.com/watch?v={Uri.EscapeDataString(item.VideoId)}&autoplay=1";
 
         if (item.Source == "youtube")
         {
@@ -469,13 +542,37 @@ public partial class MainWindow : Window
         else
         {
             _state.Mode = "ytmusic";
-            // Load YouTube Music underneath while keeping Apple Music Karaoke stage visible on top!
+            // MediaWebView stays Visible underneath TvWebView so audio + JS bridge run unthrottled!
             if (_mediaWebViewReady) MediaWebView.CoreWebView2.Navigate(url);
             ShowTvShell();
         }
 
-        ShowToast($"Tocando: {item.Title}");
+        ShowToast($"Tocando ({index + 1}/{_state.Queue.Count}): {item.Title}");
         await BroadcastStateAsync();
+
+        // Ensure playback starts cleanly right after navigation completes
+        _ = Task.Run(async () =>
+        {
+            await Task.Delay(1800);
+            await Dispatcher.InvokeAsync(async () =>
+            {
+                if (_mediaWebViewReady && _activeMediaVideoId == item.VideoId)
+                {
+                    try { await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.ensurePlaying()"); } catch { }
+                }
+            });
+        });
+    }
+
+    private async Task HandleTrackEndedAsync()
+    {
+        // Guard against double-advance within 3 seconds of switching tracks
+        if ((DateTime.UtcNow - _lastTrackAdvanceUtc).TotalSeconds < 3.5) return;
+        if (_state.Mode is not ("ytmusic" or "youtube")) return;
+        if (_state.QueueIndex >= 0 && _state.QueueIndex + 1 < _state.Queue.Count)
+        {
+            await PlayQueueIndexAsync(_state.QueueIndex + 1);
+        }
     }
 
     private async Task HandleMediaCommandAsync(JsonElement? p)
@@ -493,17 +590,45 @@ public partial class MainWindow : Window
                 break;
 
             case "next":
-                if (_state.QueueIndex + 1 < _state.Queue.Count)
+                if (_state.Queue.Count > 0 && _state.QueueIndex + 1 < _state.Queue.Count)
+                {
                     await PlayQueueIndexAsync(_state.QueueIndex + 1);
+                }
+                else if (_mediaWebViewReady)
+                {
+                    var clicked = await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.next()");
+                    if (clicked != "true") _input.SendNamedKey("nexttrack");
+                    ShowToast("Próxima faixa");
+                    await BroadcastStateAsync();
+                }
                 else
+                {
                     _input.SendNamedKey("nexttrack");
+                }
                 break;
 
             case "prev":
-                if (_state.QueueIndex > 0)
+                if (_state.Queue.Count > 0 && _state.NowPlaying.PositionSec > 4.5 && _mediaWebViewReady)
+                {
+                    await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.seekTo(0)");
+                    ShowToast("Reiniciando faixa");
+                    await BroadcastStateAsync();
+                }
+                else if (_state.Queue.Count > 0 && _state.QueueIndex > 0)
+                {
                     await PlayQueueIndexAsync(_state.QueueIndex - 1);
+                }
+                else if (_mediaWebViewReady)
+                {
+                    var clicked = await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.prev()");
+                    if (clicked != "true") _input.SendNamedKey("prevtrack");
+                    ShowToast("Faixa anterior");
+                    await BroadcastStateAsync();
+                }
                 else
+                {
                     _input.SendNamedKey("prevtrack");
+                }
                 break;
 
             case "seekDelta":
@@ -532,12 +657,28 @@ public partial class MainWindow : Window
                 else
                     _input.SendNamedKey("c");
                 break;
+
+            case "toggleVideoView":
+                if (TvWebView.Visibility == Visibility.Visible)
+                {
+                    TvWebView.Visibility = Visibility.Collapsed;
+                    _state.Mode = "youtube";
+                    ShowToast("Modo Vídeo em Tela Cheia");
+                }
+                else
+                {
+                    TvWebView.Visibility = Visibility.Visible;
+                    _state.Mode = "ytmusic";
+                    ShowToast("Modo Palco Karaokê");
+                }
+                await BroadcastStateAsync();
+                break;
         }
     }
 
     private void EnsureHostKeyboardFocus()
     {
-        if (MediaWebView.Visibility == Visibility.Visible)
+        if (TvWebView.Visibility != Visibility.Visible)
         {
             if (!IsActive) Activate();
             MediaWebView.Focus();
@@ -546,7 +687,7 @@ public partial class MainWindow : Window
 
     private async Task HandleInputTextAsync(string text, bool submit)
     {
-        if (MediaWebView.Visibility == Visibility.Visible && _mediaWebViewReady)
+        if (TvWebView.Visibility != Visibility.Visible && _mediaWebViewReady)
         {
             if (!IsActive) Activate();
             MediaWebView.Focus();
@@ -581,7 +722,7 @@ public partial class MainWindow : Window
 
     private void HandleInputKey(string key)
     {
-        if (key == "back" && MediaWebView.Visibility == Visibility.Visible && _mediaWebViewReady && MediaWebView.CoreWebView2.CanGoBack)
+        if (key == "back" && TvWebView.Visibility != Visibility.Visible && _mediaWebViewReady && MediaWebView.CoreWebView2.CanGoBack)
         {
             MediaWebView.CoreWebView2.GoBack();
             return;
@@ -774,8 +915,10 @@ public partial class MainWindow : Window
             _state.NowPlaying.PositionSec = cur;
             _state.NowPlaying.DurationSec = dur;
 
-            // Karaoke auto-advance when track ends!
-            if (ended && (_state.Mode == "ytmusic" || _state.Mode == "youtube") && _state.QueueIndex + 1 < _state.Queue.Count)
+            // Karaoke auto-advance when track ends (with 3.5s grace period so old video never double-skips!)
+            if (ended && (DateTime.UtcNow - _lastTrackAdvanceUtc).TotalSeconds >= 3.5 &&
+                (_state.Mode == "ytmusic" || _state.Mode == "youtube") &&
+                _state.QueueIndex >= 0 && _state.QueueIndex + 1 < _state.Queue.Count)
             {
                 await PlayQueueIndexAsync(_state.QueueIndex + 1);
                 return;
@@ -807,14 +950,15 @@ public partial class MainWindow : Window
 
     private void ShowTvShell()
     {
+        // Keep MediaWebView ALWAYS Visible underneath so YouTube Music audio never pauses/throttles!
+        MediaWebView.Visibility = Visibility.Visible;
         TvWebView.Visibility = Visibility.Visible;
-        MediaWebView.Visibility = Visibility.Collapsed;
     }
 
     private void ShowMediaLayer(string url)
     {
-        if (_mediaWebViewReady) MediaWebView.CoreWebView2.Navigate(url);
         MediaWebView.Visibility = Visibility.Visible;
+        if (_mediaWebViewReady) MediaWebView.CoreWebView2.Navigate(url);
         TvWebView.Visibility = Visibility.Collapsed;
     }
 
@@ -827,7 +971,7 @@ public partial class MainWindow : Window
         };
 
         // Also show WPF HUD toast when streaming full-screen covers the TV shell!
-        if (MediaWebView.Visibility == Visibility.Visible)
+        if (TvWebView.Visibility != Visibility.Visible)
         {
             StreamingToastText.Text = text;
             StreamingToastBorder.Visibility = Visibility.Visible;

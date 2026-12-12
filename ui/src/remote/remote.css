@@ -622,9 +622,24 @@
 
 .remote-transport-row {
   display: grid;
-  grid-template-columns: 1fr 1.35fr 1fr;
-  gap: 10px;
+  grid-template-columns: 0.9fr 0.9fr 1.3fr 0.9fr 0.9fr;
+  gap: 8px;
   flex-shrink: 0;
+}
+
+.remote-toast {
+  position: fixed;
+  top: max(env(safe-area-inset-top), 86px);
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 300;
+  padding: 9px 18px;
+  border-radius: var(--radius-pill);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  pointer-events: none;
+  animation: sheetDropDown 220ms var(--spring);
 }
 
 .remote-transport-btn {
