@@ -191,8 +191,11 @@ object CardroidTransportManager {
         openWebSocket(url)
     }
 
+    @Synchronized
     private fun openWebSocket(url: String) {
         if (!wsKeepAlive.get()) return
+        try { webSocket?.cancel() } catch (_: Exception) {}
+        webSocket = null
         updateStatus(false, "disconnected", "Cardroid PC", "Conectando USB/WS...")
 
         val req = Request.Builder().url(url).build()

@@ -34,7 +34,8 @@ object OtaManager {
         val apkCode: Int,
         val expectedSha256: String,
         val file: File,
-        var out: BufferedOutputStream
+        var out: BufferedOutputStream,
+        var nextIndex: Int = 0
     )
 
     private var active: ActiveTransfer? = null
@@ -152,10 +153,13 @@ object OtaManager {
     private fun handleChunk(p: JSONObject) {
         val cur = active ?: return
         if (p.optString("transferId") != cur.id) return
+        val idx = p.optInt("index", -1)
+        if (idx != cur.nextIndex) return
         val data = p.optString("data", "")
         if (data.isNotEmpty()) {
             val bytes = Base64.decode(data, Base64.DEFAULT)
             cur.out.write(bytes)
+            cur.nextIndex++
         }
     }
 
