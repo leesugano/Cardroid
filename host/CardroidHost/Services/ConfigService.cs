@@ -5,7 +5,7 @@ namespace CardroidHost.Services;
 
 public sealed class CardroidConfig
 {
-    public string GithubRepo { get; set; } = "";
+    public string GithubRepo { get; set; } = "leesugano/Cardroid";
     public string GithubToken { get; set; } = "";
     public bool AutoCheckOnBoot { get; set; } = true;
 }

@@ -11,7 +11,7 @@ param(
 
     [int]$ApkCode = 1,
 
-    [string]$Repo = "",
+    [string]$Repo = "leesugano/Cardroid",
 
     [string]$Notes = "Atualização do Cardroid.",
 
