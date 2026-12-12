@@ -11,11 +11,14 @@
         WindowState="Normal"
         WindowStartupLocation="CenterScreen"
         KeyDown="Window_KeyDown">
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="0" ResizeBorderThickness="4" GlassFrameThickness="0" CornerRadius="0" />
+    </WindowChrome.WindowChrome>
     <Grid Background="#000000">
-        <!-- Layer 1: ALWAYS Visible (never Collapsed!) so YouTube/YT Music audio & JS bridge never stall -->
-        <wv2:WebView2 x:Name="MediaWebView" Visibility="Visible" />
+        <!-- Layer 1: Kept Visible off-canvas (-5000px) when TV shell is active so Win32 HWND never covers TvWebView AND YouTube audio never stalls -->
+        <wv2:WebView2 x:Name="MediaWebView" Visibility="Visible" Margin="-5000,0,5000,0" />
 
-        <!-- Layer 2: Apple tvOS 14" 3:2 Hub, Karaoke Stage, Arcade & Settings (sits on top when Visible) -->
+        <!-- Layer 2: Apple tvOS 14" 3:2 Hub, Karaoke Stage, Arcade & Settings -->
         <wv2:WebView2 x:Name="TvWebView" Visibility="Visible" />
 
         <!-- Layer 3: Software Night Dimmer (works even over fullscreen Netflix/Prime/Disney+) -->

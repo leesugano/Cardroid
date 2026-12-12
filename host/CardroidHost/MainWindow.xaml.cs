@@ -733,6 +733,7 @@ public partial class MainWindow : Window
                     var res = await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.toggleFullscreen()");
                     if (res.Contains("cinema_on"))
                     {
+                        MediaWebView.Margin = new Thickness(0);
                         TvWebView.Visibility = Visibility.Collapsed;
                         ShowToast("Tela Cheia Ativada");
                     }
@@ -764,6 +765,7 @@ public partial class MainWindow : Window
             case "toggleVideoView":
                 if (TvWebView.Visibility == Visibility.Visible)
                 {
+                    MediaWebView.Margin = new Thickness(0);
                     TvWebView.Visibility = Visibility.Collapsed;
                     _state.Mode = "youtube";
                     if (_mediaWebViewReady)
@@ -774,7 +776,7 @@ public partial class MainWindow : Window
                 {
                     if (_mediaWebViewReady)
                         await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.setCinemaFullscreen(false)");
-                    TvWebView.Visibility = Visibility.Visible;
+                    ShowTvShell();
                     _state.Mode = "ytmusic";
                     ShowToast("Modo Palco Karaokê");
                 }
@@ -1057,14 +1059,17 @@ public partial class MainWindow : Window
 
     private void ShowTvShell()
     {
-        // Keep MediaWebView ALWAYS Visible underneath so YouTube Music audio never pauses/throttles!
+        // Keep MediaWebView Visible & full-sized off-canvas so its Win32 HWND NEVER covers TvWebView
+        // while YouTube Music audio & JS bridge stay 100% active and unthrottled!
         MediaWebView.Visibility = Visibility.Visible;
+        MediaWebView.Margin = new Thickness(-5000, 0, 5000, 0);
         TvWebView.Visibility = Visibility.Visible;
     }
 
     private void ShowMediaLayer(string url)
     {
         MediaWebView.Visibility = Visibility.Visible;
+        MediaWebView.Margin = new Thickness(0);
         if (_mediaWebViewReady) MediaWebView.CoreWebView2.Navigate(url);
         TvWebView.Visibility = Visibility.Collapsed;
     }

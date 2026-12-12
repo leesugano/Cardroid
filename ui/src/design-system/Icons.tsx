@@ -285,9 +285,9 @@ export const BrandLogo: React.FC<{ service: string; size?: number }> = ({ servic
       );
     case 'disney':
       return (
-        <svg width={size} height={size} viewBox="0 0 36 36">
-          <path d="M6 16.5C11 9.5 25 9.5 30 16.5" stroke="#fff" strokeWidth="2.2" fill="none" strokeLinecap="round" />
-          <text x="18" y="25.5" textAnchor="middle" fill="#fff" fontSize="11.5" fontWeight="800" fontFamily="-apple-system,sans-serif">Disney+</text>
+        <svg width={size} height={size} viewBox="0 0 44 36">
+          <path d="M6 15.5C13 8.5 31 8.5 38 15.5" stroke="#fff" strokeWidth="2.2" fill="none" strokeLinecap="round" />
+          <text x="22" y="26" textAnchor="middle" fill="#fff" fontSize="10.2" fontWeight="800" fontFamily="-apple-system,sans-serif">Disney+</text>
         </svg>
       );
     case 'games':
