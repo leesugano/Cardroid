@@ -1,0 +1,205 @@
+/* ==========================================================================
+   CARDROID — APPLE HUMAN INTERFACE DESIGN SYSTEM (tvOS 18 + iOS 18 / CarPlay)
+   Shared Design Tokens for 14" 2160x1440 (3:2) Car Screen & MI 8 Lite Vertical
+   ========================================================================== */
+
+:root {
+  /* Typography */
+  --font-display: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", system-ui, sans-serif;
+  --font-text: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
+
+  /* Apple Semantic Colors (Dark — Default Automotive Mode) */
+  --bg-canvas: #000000;
+  --bg-elevated: #0d0d10;
+  --glass-bg: rgba(28, 28, 34, 0.64);
+  --glass-bg-strong: rgba(36, 36, 44, 0.80);
+  --glass-bg-subtle: rgba(255, 255, 255, 0.07);
+  --glass-bg-hover: rgba(255, 255, 255, 0.13);
+  --glass-border: rgba(255, 255, 255, 0.13);
+  --glass-specular: rgba(255, 255, 255, 0.22);
+
+  --label-primary: #ffffff;
+  --label-secondary: rgba(235, 235, 245, 0.68);
+  --label-tertiary: rgba(235, 235, 245, 0.42);
+  --separator: rgba(255, 255, 255, 0.11);
+
+  /* Apple Accent Palette */
+  --apple-blue: #0a84ff;
+  --apple-red: #ff375f;
+  --apple-pink: #ff2d55;
+  --apple-green: #30d158;
+  --apple-orange: #ff9f0a;
+  --apple-yellow: #ffd60a;
+  --apple-purple: #bf5af2;
+  --apple-indigo: #5e5ce6;
+  --apple-teal: #64d2ff;
+
+  /* Service Brand Gradients */
+  --grad-ytmusic: linear-gradient(145deg, #ff2d55 0%, #c70039 100%);
+  --grad-youtube: linear-gradient(145deg, #ff3b30 0%, #b71c1c 100%);
+  --grad-netflix: linear-gradient(145deg, #e50914 0%, #830006 100%);
+  --grad-prime: linear-gradient(145deg, #00a8e1 0%, #005b96 100%);
+  --grad-disney: linear-gradient(145deg, #1a6dff 0%, #081e5c 100%);
+  --grad-games: linear-gradient(145deg, #8e44ff 0%, #4b1d96 100%);
+  --grad-settings: linear-gradient(145deg, #636366 0%, #3a3a3c 100%);
+
+  /* Motion & Radii */
+  --spring: cubic-bezier(0.22, 1, 0.36, 1);
+  --radius-sm: 12px;
+  --radius-md: 18px;
+  --radius-lg: 24px;
+  --radius-xl: 32px;
+  --radius-pill: 9999px;
+
+  /* Shadows */
+  --shadow-glass: 0 12px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 var(--glass-specular);
+  --shadow-focus: 0 22px 54px rgba(0, 0, 0, 0.65), 0 0 0 2.5px rgba(255, 255, 255, 0.85);
+}
+
+[data-theme="light"] {
+  --bg-canvas: #f2f2f7;
+  --bg-elevated: #ffffff;
+  --glass-bg: rgba(255, 255, 255, 0.72);
+  --glass-bg-strong: rgba(255, 255, 255, 0.88);
+  --glass-bg-subtle: rgba(0, 0, 0, 0.05);
+  --glass-bg-hover: rgba(0, 0, 0, 0.09);
+  --glass-border: rgba(0, 0, 0, 0.08);
+  --glass-specular: rgba(255, 255, 255, 0.9);
+
+  --label-primary: #1c1c1e;
+  --label-secondary: rgba(28, 28, 30, 0.65);
+  --label-tertiary: rgba(28, 28, 30, 0.42);
+  --separator: rgba(0, 0, 0, 0.09);
+
+  --apple-blue: #007aff;
+  --apple-red: #ff2d55;
+  --apple-green: #34c759;
+  --apple-orange: #ff9500;
+  --apple-purple: #af52de;
+
+  --shadow-glass: 0 10px 30px rgba(0, 0, 0, 0.08), inset 0 1px 0 var(--glass-specular);
+  --shadow-focus: 0 18px 42px rgba(0, 0, 0, 0.16), 0 0 0 2.5px rgba(0, 122, 255, 0.85);
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  -webkit-tap-highlight-color: transparent;
+  user-select: none;
+}
+
+html, body, #root {
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg-canvas);
+  color: var(--label-primary);
+  font-family: var(--font-text);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+input, textarea {
+  user-select: text;
+  font-family: var(--font-text);
+}
+
+.tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Frosted Glass Surface */
+.apple-glass {
+  background: var(--glass-bg);
+  backdrop-filter: blur(40px) saturate(185%);
+  -webkit-backdrop-filter: blur(40px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-glass);
+}
+
+.apple-glass-strong {
+  background: var(--glass-bg-strong);
+  backdrop-filter: blur(48px) saturate(200%);
+  -webkit-backdrop-filter: blur(48px) saturate(200%);
+  border: 1px solid var(--glass-border);
+  box-shadow: var(--shadow-glass);
+}
+
+/* Tactile Pressable */
+.pressable {
+  transition: transform 240ms var(--spring), background-color 180ms ease, box-shadow 240ms var(--spring), opacity 180ms ease;
+  cursor: pointer;
+}
+
+.pressable:active {
+  transform: scale(0.95);
+}
+
+/* Ambient Mesh Backdrop */
+.ambient-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  background: var(--bg-canvas);
+}
+
+.ambient-orb {
+  position: absolute;
+  border-radius: 50%;
+  filter: blur(95px);
+  opacity: 0.42;
+  transition: background 900ms ease, transform 1200ms var(--spring);
+}
+
+[data-theme="light"] .ambient-orb {
+  opacity: 0.24;
+}
+
+.ambient-art {
+  position: absolute;
+  inset: -12%;
+  background-size: cover;
+  background-position: center;
+  filter: blur(78px) saturate(160%) brightness(0.45);
+  transform: scale(1.12);
+  transition: opacity 700ms ease;
+}
+
+[data-theme="light"] .ambient-art {
+  filter: blur(84px) saturate(135%) brightness(1.05);
+  opacity: 0.32;
+}
+
+/* Custom sleek scrollbar */
+.scroll-y {
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.scroll-y::-webkit-scrollbar {
+  display: none;
+}
+
+.scroll-x {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+}
+.scroll-x::-webkit-scrollbar {
+  display: none;
+}
+
+/* Night dimmer software layer */
+.night-dimmer-overlay {
+  position: fixed;
+  inset: 0;
+  background: #000000;
+  pointer-events: none;
+  z-index: 9999;
+  transition: opacity 260ms ease;
+}

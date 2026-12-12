@@ -1,0 +1,830 @@
+using System.IO;
+using System.Text.Json;
+using System.Windows;
+using System.Windows.Input;
+using System.Windows.Threading;
+using CardroidHost.Protocol;
+using CardroidHost.Services;
+using CardroidHost.Transport;
+using Microsoft.Web.WebView2.Core;
+
+namespace CardroidHost;
+
+public partial class MainWindow : Window
+{
+    private readonly ConfigService _config = new();
+    private readonly TransportHub _hub = new();
+    private readonly YouTubeService _youtube = new();
+    private readonly EmulatorService _emulators = new();
+    private readonly InputService _input = new();
+    private readonly SystemControlService _system = new();
+    private readonly OtaUpdateService _ota;
+    private readonly CardroidState _state = new();
+
+    private readonly DispatcherTimer _mediaPollTimer;
+    private readonly DispatcherTimer _systemPollTimer;
+    private readonly DispatcherTimer _toastTimer;
+    private bool _mediaWebViewReady;
+    private bool _tvWebViewReady;
+    private bool _isFullscreen;
+
+    private static readonly Dictionary<string, string> ServiceUrls = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["ytmusic"] = "https://music.youtube.com",
+        ["youtube"] = "https://www.youtube.com",
+        ["netflix"] = "https://www.netflix.com/browse",
+        ["prime"] = "https://www.primevideo.com",
+        ["disney"] = "https://www.disneyplus.com"
+    };
+
+    private static readonly Dictionary<string, string> LoginUrls = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["youtube"] = "https://accounts.google.com/ServiceLogin?service=youtube",
+        ["netflix"] = "https://www.netflix.com/login",
+        ["prime"] = "https://www.primevideo.com/region/na/offers/nonprimehomepage",
+        ["disney"] = "https://www.disneyplus.com/login"
+    };
+
+    public MainWindow()
+    {
+        InitializeComponent();
+        _ota = new OtaUpdateService(_config);
+        _state.Ota = _ota.State;
+        _state.System.HostVersion = OtaUpdateService.CurrentHostVersion;
+
+        // Fullscreen automatically when launched with --kiosk (used on CHUWI CarPC)
+        var args = Environment.GetCommandLineArgs();
+        if (args.Any(a => a.Equals("--kiosk", StringComparison.OrdinalIgnoreCase)))
+        {
+            _isFullscreen = true;
+            WindowState = WindowState.Maximized;
+        }
+
+        _mediaPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
+        _mediaPollTimer.Tick += async (_, _) => await PollMediaPlayerAsync();
+
+        _systemPollTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
+        _systemPollTimer.Tick += async (_, _) => await RefreshSystemStatusAsync(broadcast: true);
+
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2400) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            StreamingToastBorder.Visibility = Visibility.Collapsed;
+        };
+
+        Loaded += MainWindow_Loaded;
+        Closing += MainWindow_Closing;
+    }
+
+    private async void MainWindow_Loaded(object sender, RoutedEventArgs e)
+    {
+        _emulators.GameExited += () =>
+        {
+            Dispatcher.Invoke(async () =>
+            {
+                _state.ActiveGame = null;
+                _state.Mode = "games";
+                Activate();
+                ShowToast("Voltou ao Arcade");
+                await BroadcastStateAsync();
+            });
+        };
+
+        _hub.CommandReceived += msg => Dispatcher.Invoke(() => _ = HandleCommandAsync(msg));
+        _hub.LocalUiOutbound += json => Dispatcher.Invoke(() =>
+        {
+            if (_tvWebViewReady)
+            {
+                try { TvWebView.CoreWebView2.PostWebMessageAsString(json); } catch { }
+            }
+        });
+        _hub.ConnectionStateChanged += () => Dispatcher.Invoke(async () =>
+        {
+            _state.System.BtServerActive = _hub.Bluetooth.IsAdvertising;
+            _state.System.BtClientConnected = _hub.Bluetooth.IsClientConnected;
+            _state.System.WsClientsCount = _hub.WebSocket.ClientsCount;
+            await BroadcastStateAsync();
+        });
+
+        _ota.StateChanged += async () => await Dispatcher.InvokeAsync(async () => await BroadcastStateAsync());
+        _ota.SendToRemote += async (type, payload) => await _hub.BroadcastAsync(type, payload);
+        _ota.NotifyToast += text => Dispatcher.Invoke(() => ShowToast(text));
+        _ota.RequestHostShutdownForUpdate += () => Dispatcher.Invoke(() => Application.Current.Shutdown());
+
+        await InitializeWebViewsAsync();
+        await RefreshSystemStatusAsync(broadcast: false);
+        await _hub.StartAsync();
+
+        _mediaPollTimer.Start();
+        _systemPollTimer.Start();
+        await BroadcastStateAsync();
+
+        // Background OTA check 10s after startup if repo is configured
+        if (_config.Current.AutoCheckOnBoot && !string.IsNullOrWhiteSpace(_config.Current.GithubRepo))
+        {
+            _ = Task.Run(async () =>
+            {
+                await Task.Delay(10000);
+                await _ota.CheckForUpdatesAsync(silent: true);
+            });
+        }
+    }
+
+    private async Task InitializeWebViewsAsync()
+    {
+        var profileRoot = Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Cardroid", "WebView2Profile");
+        Directory.CreateDirectory(profileRoot);
+
+        // Allow autoplay with sound (essential for YouTube/Karaoke queue auto-advance!)
+        var envOptions = new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required");
+        var env = await CoreWebView2Environment.CreateAsync(null, profileRoot, envOptions);
+
+        // 1. Apple tvOS Shell WebView
+        await TvWebView.EnsureCoreWebView2Async(env);
+        var tvDistDir = Path.Combine(AppContext.BaseDirectory, "www", "tv");
+        if (!Directory.Exists(tvDistDir))
+        {
+            // Dev fallback straight to ui/dist/tv
+            tvDistDir = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", "..", "ui", "dist", "tv"));
+        }
+
+        TvWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+        TvWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+        TvWebView.CoreWebView2.WebMessageReceived += (_, args) =>
+        {
+            _hub.HandleLocalUiMessage(args.TryGetWebMessageAsString());
+        };
+
+        if (Directory.Exists(tvDistDir))
+        {
+            TvWebView.CoreWebView2.SetVirtualHostNameToFolderMapping(
+                "cardroid.local", tvDistDir, CoreWebView2HostResourceAccessKind.Allow);
+            TvWebView.CoreWebView2.Navigate("https://cardroid.local/tv.html");
+        }
+        _tvWebViewReady = true;
+
+        // 2. Persistent Streaming / YouTube / PlayReady DRM WebView
+        await MediaWebView.EnsureCoreWebView2Async(env);
+        MediaWebView.CoreWebView2.Settings.IsStatusBarEnabled = false;
+        MediaWebView.CoreWebView2.Settings.AreDefaultContextMenusEnabled = false;
+
+        // Inject Cardroid JS Media Bridge into every media page so play/pause/seek/auto-next work cleanly
+        await MediaWebView.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(@"
+            window.__cardroidMedia = {
+                getVideo: () => document.querySelector('video') || document.querySelector('audio'),
+                getStatus: () => {
+                    const v = window.__cardroidMedia.getVideo();
+                    if (!v) return { hasMedia: false };
+                    return {
+                        hasMedia: true,
+                        paused: v.paused,
+                        ended: v.ended,
+                        currentTime: isFinite(v.currentTime) ? v.currentTime : 0,
+                        duration: isFinite(v.duration) ? v.duration : 0,
+                        title: document.title || ''
+                    };
+                },
+                playPause: () => {
+                    const v = window.__cardroidMedia.getVideo();
+                    if (!v) return false;
+                    if (v.paused) v.play().catch(()=>{}); else v.pause();
+                    return !v.paused;
+                },
+                seekDelta: (delta) => {
+                    const v = window.__cardroidMedia.getVideo();
+                    if (v && isFinite(v.currentTime)) v.currentTime = Math.max(0, v.currentTime + delta);
+                },
+                seekTo: (sec) => {
+                    const v = window.__cardroidMedia.getVideo();
+                    if (v) v.currentTime = Math.max(0, sec);
+                },
+                toggleFullscreen: () => {
+                    const btn = document.querySelector('.ytp-fullscreen-button, button[data-uia=""control-fullscreen-enter""], button[aria-label*=""Tela cheia""], button[aria-label*=""Fullscreen""]');
+                    if (btn) { btn.click(); return; }
+                    const v = window.__cardroidMedia.getVideo();
+                    if (document.fullscreenElement) document.exitFullscreen().catch(()=>{});
+                    else if (v) v.requestFullscreen().catch(()=>{});
+                },
+                toggleCaptions: () => {
+                    const btn = document.querySelector('.ytp-subtitles-button, button[aria-label*=""Legenda""], button[aria-label*=""Subtitles""]');
+                    if (btn) btn.click();
+                }
+            };
+        ");
+
+        _mediaWebViewReady = true;
+    }
+
+    private async Task HandleCommandAsync(ProtocolMessage msg)
+    {
+        var p = msg.Payload;
+        switch (msg.Type)
+        {
+            case "state.request":
+                await BroadcastStateAsync();
+                break;
+
+            case "ping":
+                await _hub.BroadcastAsync("pong", new { ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() });
+                break;
+
+            case "app.launch":
+                await HandleAppLaunchAsync(p);
+                break;
+
+            case "youtube.search":
+                await HandleYouTubeSearchAsync(p);
+                break;
+
+            case "queue.add":
+                await HandleQueueAddAsync(p);
+                break;
+
+            case "queue.playIndex":
+                await PlayQueueIndexAsync(GetInt(p, "index", 0));
+                break;
+
+            case "queue.remove":
+                await HandleQueueRemoveAsync(GetString(p, "id"));
+                break;
+
+            case "queue.clear":
+                _state.Queue.Clear();
+                _state.QueueIndex = -1;
+                ShowToast("Fila limpa");
+                await BroadcastStateAsync();
+                break;
+
+            case "media.command":
+                await HandleMediaCommandAsync(p);
+                break;
+
+            case "input.key":
+                HandleInputKey(GetString(p, "key"));
+                break;
+
+            case "input.text":
+                _input.TypeUnicodeText(GetString(p, "text"), GetBool(p, "submit"));
+                break;
+
+            case "input.mouse":
+                HandleMouseInput(p);
+                break;
+
+            case "games.list":
+                await _hub.BroadcastAsync("games.library", _emulators.ScanLibrary());
+                break;
+
+            case "games.launch":
+                await HandleGameLaunchAsync(GetString(p, "gameId"));
+                break;
+
+            case "games.command":
+                await HandleGameCommandAsync(GetString(p, "action"));
+                break;
+
+            case "system.command":
+                await HandleSystemCommandAsync(p);
+                break;
+
+            case "thumb.request":
+                // Skip background thumbnail transfers while an emulator game is active to keep BT radio dedicated to gamepads + A2DP!
+                if (_state.Mode != "game_running")
+                {
+                    _ = HandleThumbRequestAsync(GetString(p, "key"), GetString(p, "url"));
+                }
+                break;
+
+            case "ota.hello":
+                await _ota.HandleRemoteHelloAsync(
+                    GetString(p, "uiVersion", "1.0.0"),
+                    GetInt(p, "apkCode", 1),
+                    GetBool(p, "isDeviceOwner", false));
+                break;
+
+            case "ota.setRepo":
+                _ = _ota.SetRepoAsync(GetString(p, "repo"));
+                break;
+
+            case "ota.check":
+                _ = _ota.CheckForUpdatesAsync(silent: false);
+                break;
+
+            case "ota.install":
+                bool hasRemote = _hub.Bluetooth.IsClientConnected || _hub.WebSocket.ClientsCount > 0;
+                _ = _ota.InstallAvailableUpdateAsync(hasRemote);
+                break;
+
+            case "ota.transfer.ack":
+                await _ota.HandleRemoteTransferAckAsync(
+                    GetString(p, "status"),
+                    GetString(p, "detail"),
+                    GetString(p, "uiVersion"),
+                    GetInt(p, "apkCode", 0));
+                break;
+
+            case "ota.pushLocalUi":
+                _ = _ota.PushLocalUiZipAsync(GetString(p, "zipPath"), GetString(p, "version", "1.0.1"));
+                break;
+        }
+    }
+
+    private async Task HandleAppLaunchAsync(JsonElement? p)
+    {
+        var target = GetString(p, "target", "home").ToLowerInvariant();
+        if (target == "home" || target == "games" || target == "settings")
+        {
+            if (_state.Mode == "game_running") _emulators.QuitActiveGame();
+            _state.Mode = target;
+            _state.Streaming = null;
+            ShowTvShell();
+            if (target == "games")
+                await _hub.BroadcastAsync("games.library", _emulators.ScanLibrary());
+            await BroadcastStateAsync();
+            return;
+        }
+
+        if (target == "ytmusic")
+        {
+            _state.Mode = "ytmusic";
+            ShowTvShell(); // Apple Music Karaoke stage on top while MediaWebView plays audio underneath!
+            await BroadcastStateAsync();
+            return;
+        }
+
+        if (ServiceUrls.TryGetValue(target, out var url))
+        {
+            if (_state.Mode == "game_running") _emulators.QuitActiveGame();
+            _state.Mode = target;
+            _state.Streaming = new StreamingState { Service = target, Url = url, IsFullscreen = true };
+            ShowMediaLayer(url);
+            ShowToast($"Abrindo {FormatServiceName(target)}");
+            await BroadcastStateAsync();
+        }
+    }
+
+    private async Task HandleYouTubeSearchAsync(JsonElement? p)
+    {
+        var reqId = GetString(p, "requestId");
+        var source = GetString(p, "source", "ytmusic");
+        var query = GetString(p, "query");
+        var items = await _youtube.SearchAsync(query, source);
+        await _hub.BroadcastAsync("search.results", new { requestId = reqId, source, query, items });
+    }
+
+    private async Task HandleQueueAddAsync(JsonElement? p)
+    {
+        if (p == null || !p.Value.TryGetProperty("item", out var itemEl)) return;
+        var item = ProtocolJson.Deserialize<QueueItem>(itemEl.GetRawText());
+        if (item == null || string.IsNullOrWhiteSpace(item.VideoId)) return;
+
+        item.Id = Guid.NewGuid().ToString("N")[..10];
+        if (string.IsNullOrWhiteSpace(item.ThumbKey))
+            item.ThumbKey = YouTubeService.MakeThumbKey(item.VideoId);
+        if (!string.IsNullOrWhiteSpace(item.ThumbUrl))
+            _youtube.RegisterThumbUrl(item.ThumbKey, item.ThumbUrl);
+
+        bool playNow = GetBool(p, "playNow");
+        bool shouldAutoStart = playNow || _state.Queue.Count == 0 || _state.QueueIndex < 0;
+
+        if (playNow && _state.QueueIndex >= 0 && _state.QueueIndex < _state.Queue.Count)
+        {
+            _state.Queue.Insert(_state.QueueIndex + 1, item);
+            await PlayQueueIndexAsync(_state.QueueIndex + 1);
+        }
+        else
+        {
+            _state.Queue.Add(item);
+            if (shouldAutoStart)
+            {
+                await PlayQueueIndexAsync(_state.Queue.Count - 1);
+            }
+            else
+            {
+                ShowToast($"Adicionado à fila: {item.Title}");
+                await BroadcastStateAsync();
+            }
+        }
+    }
+
+    private async Task HandleQueueRemoveAsync(string id)
+    {
+        var idx = _state.Queue.FindIndex(q => q.Id == id);
+        if (idx < 0) return;
+        _state.Queue.RemoveAt(idx);
+        if (idx < _state.QueueIndex) _state.QueueIndex--;
+        else if (idx == _state.QueueIndex && _state.QueueIndex >= _state.Queue.Count)
+            _state.QueueIndex = _state.Queue.Count - 1;
+        await BroadcastStateAsync();
+    }
+
+    private async Task PlayQueueIndexAsync(int index)
+    {
+        if (index < 0 || index >= _state.Queue.Count) return;
+        _state.QueueIndex = index;
+        var item = _state.Queue[index];
+
+        _state.NowPlaying = new NowPlayingState
+        {
+            Title = item.Title,
+            Artist = item.Artist,
+            Source = item.Source,
+            VideoId = item.VideoId,
+            IsPlaying = true,
+            ThumbKey = item.ThumbKey,
+            HasThumb = true,
+            PositionSec = 0,
+            DurationSec = 0
+        };
+
+        var url = item.Source == "ytmusic"
+            ? $"https://music.youtube.com/watch?v={item.VideoId}"
+            : $"https://www.youtube.com/watch?v={item.VideoId}";
+
+        if (item.Source == "youtube")
+        {
+            _state.Mode = "youtube";
+            ShowMediaLayer(url);
+        }
+        else
+        {
+            _state.Mode = "ytmusic";
+            // Load YouTube Music underneath while keeping Apple Music Karaoke stage visible on top!
+            if (_mediaWebViewReady) MediaWebView.CoreWebView2.Navigate(url);
+            ShowTvShell();
+        }
+
+        ShowToast($"Tocando: {item.Title}");
+        await BroadcastStateAsync();
+    }
+
+    private async Task HandleMediaCommandAsync(JsonElement? p)
+    {
+        var action = GetString(p, "action");
+        switch (action)
+        {
+            case "playPause":
+                if (_mediaWebViewReady)
+                    await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.playPause()");
+                else
+                    _input.SendNamedKey("playpause");
+                _state.NowPlaying.IsPlaying = !_state.NowPlaying.IsPlaying;
+                await BroadcastStateAsync();
+                break;
+
+            case "next":
+                if (_state.QueueIndex + 1 < _state.Queue.Count)
+                    await PlayQueueIndexAsync(_state.QueueIndex + 1);
+                else
+                    _input.SendNamedKey("nexttrack");
+                break;
+
+            case "prev":
+                if (_state.QueueIndex > 0)
+                    await PlayQueueIndexAsync(_state.QueueIndex - 1);
+                else
+                    _input.SendNamedKey("prevtrack");
+                break;
+
+            case "seekDelta":
+                var delta = GetDouble(p, "value", 10);
+                if (_mediaWebViewReady)
+                    await MediaWebView.CoreWebView2.ExecuteScriptAsync($"window.__cardroidMedia?.seekDelta({delta.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+                ShowToast(delta >= 0 ? $"+{delta:0}s" : $"{delta:0}s");
+                break;
+
+            case "seek":
+                var sec = GetDouble(p, "value", 0);
+                if (_mediaWebViewReady)
+                    await MediaWebView.CoreWebView2.ExecuteScriptAsync($"window.__cardroidMedia?.seekTo({sec.ToString(System.Globalization.CultureInfo.InvariantCulture)})");
+                break;
+
+            case "toggleFullscreen":
+                if (_mediaWebViewReady)
+                    await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.toggleFullscreen()");
+                else
+                    _input.SendNamedKey("f");
+                break;
+
+            case "toggleCaptions":
+                if (_mediaWebViewReady)
+                    await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.toggleCaptions()");
+                else
+                    _input.SendNamedKey("c");
+                break;
+        }
+    }
+
+    private void HandleInputKey(string key)
+    {
+        if (key == "back" && MediaWebView.Visibility == Visibility.Visible && _mediaWebViewReady && MediaWebView.CoreWebView2.CanGoBack)
+        {
+            MediaWebView.CoreWebView2.GoBack();
+            return;
+        }
+        _input.SendNamedKey(key);
+    }
+
+    private void HandleMouseInput(JsonElement? p)
+    {
+        var action = GetString(p, "action");
+        switch (action)
+        {
+            case "move":
+                _input.MoveMouse(GetInt(p, "dx", 0), GetInt(p, "dy", 0));
+                break;
+            case "click":
+                _input.LeftClick();
+                break;
+            case "rightClick":
+                _input.RightClick();
+                break;
+            case "scroll":
+                _input.Scroll(GetInt(p, "dy", 0));
+                break;
+        }
+    }
+
+    private async Task HandleGameLaunchAsync(string gameId)
+    {
+        var (ok, message, active) = _emulators.LaunchGame(gameId);
+        ShowToast(message);
+        if (ok && active != null)
+        {
+            _state.Mode = "game_running";
+            _state.ActiveGame = active;
+        }
+        await BroadcastStateAsync();
+    }
+
+    private async Task HandleGameCommandAsync(string action)
+    {
+        if (_state.ActiveGame == null) return;
+        switch (action)
+        {
+            case "saveState":
+                _emulators.SendRetroArchUdp("SAVE_STATE");
+                ShowToast($"Estado salvo (Slot #{_state.ActiveGame.Slot})");
+                break;
+            case "loadState":
+                _emulators.SendRetroArchUdp("LOAD_STATE");
+                ShowToast($"Estado carregado (Slot #{_state.ActiveGame.Slot})");
+                break;
+            case "slotNext":
+                _state.ActiveGame.Slot = Math.Min(9, _state.ActiveGame.Slot + 1);
+                _emulators.SendRetroArchUdp("STATE_SLOT_PLUS");
+                ShowToast($"Slot #{_state.ActiveGame.Slot}");
+                break;
+            case "slotPrev":
+                _state.ActiveGame.Slot = Math.Max(0, _state.ActiveGame.Slot - 1);
+                _emulators.SendRetroArchUdp("STATE_SLOT_MINUS");
+                ShowToast($"Slot #{_state.ActiveGame.Slot}");
+                break;
+            case "pause":
+                _state.ActiveGame.Paused = !_state.ActiveGame.Paused;
+                _emulators.SendRetroArchUdp("PAUSE_TOGGLE");
+                ShowToast(_state.ActiveGame.Paused ? "Jogo Pausado" : "Jogo Retomado");
+                break;
+            case "fastForward":
+                _state.ActiveGame.FastForward = !_state.ActiveGame.FastForward;
+                _emulators.SendRetroArchUdp("FAST_FORWARD");
+                ShowToast(_state.ActiveGame.FastForward ? "Avanço Rápido Ligado" : "Velocidade Normal");
+                break;
+            case "diskSwap":
+                _emulators.SendRetroArchUdp("DISK_EJECT_TOGGLE");
+                _emulators.SendRetroArchUdp("DISK_NEXT");
+                _emulators.SendRetroArchUdp("DISK_EJECT_TOGGLE");
+                ShowToast("Disco alternado");
+                break;
+            case "reset":
+                _emulators.SendRetroArchUdp("RESET");
+                ShowToast("Jogo reiniciado");
+                break;
+            case "quit":
+                _emulators.QuitActiveGame();
+                _state.ActiveGame = null;
+                _state.Mode = "games";
+                Activate();
+                ShowToast("Jogo encerrado");
+                break;
+        }
+        await BroadcastStateAsync();
+    }
+
+    private async Task HandleSystemCommandAsync(JsonElement? p)
+    {
+        var action = GetString(p, "action");
+        switch (action)
+        {
+            case "setVolume":
+                _state.System.Volume = _system.SetMasterVolume(GetInt(p, "value", 50));
+                _state.System.Muted = _system.GetMuted();
+                ShowToast($"Volume {_state.System.Volume}%");
+                break;
+            case "toggleMute":
+                _state.System.Muted = _system.ToggleMute();
+                ShowToast(_state.System.Muted ? "Áudio Mudo" : $"Volume {_state.System.Volume}%");
+                break;
+            case "setBrightness":
+                _state.System.Brightness = _system.SetBrightness(GetInt(p, "value", 85));
+                ShowToast($"Brilho {_state.System.Brightness}%");
+                break;
+            case "setNightDimmer":
+                _state.System.NightDimmer = Math.Clamp(GetInt(p, "value", 0), 0, 75);
+                NightDimmerLayer.Opacity = _state.System.NightDimmer / 100.0;
+                ShowToast(_state.System.NightDimmer > 0 ? $"Modo Noturno {_state.System.NightDimmer}%" : "Modo Noturno Desligado");
+                break;
+            case "setTheme":
+                _state.System.Theme = GetString(p, "value", "dark") == "light" ? "light" : "dark";
+                ShowToast(_state.System.Theme == "light" ? "Tema Claro" : "Tema Escuro");
+                break;
+            case "openLogin":
+                var svc = GetString(p, "value", "youtube").ToLowerInvariant();
+                if (LoginUrls.TryGetValue(svc, out var loginUrl))
+                {
+                    _state.Mode = svc;
+                    _state.Streaming = new StreamingState { Service = svc, Url = loginUrl, LoginMode = true };
+                    ShowMediaLayer(loginUrl);
+                    ShowToast($"Login {FormatServiceName(svc)} — use o teclado no celular");
+                }
+                break;
+            case "btAudioReconnect":
+                _system.OpenBluetoothAudioConnect();
+                ShowToast("Abrindo painel Bluetooth...");
+                break;
+            case "sleep":
+                ShowToast("Suspendendo CarPC...");
+                await BroadcastStateAsync();
+                _system.SleepPc();
+                return;
+            case "shutdown":
+                ShowToast("Desligando CarPC...");
+                await BroadcastStateAsync();
+                _system.ShutdownPc();
+                return;
+        }
+        await BroadcastStateAsync();
+    }
+
+    private async Task HandleThumbRequestAsync(string key, string url)
+    {
+        if (string.IsNullOrWhiteSpace(key)) return;
+        string? localCover = null;
+        if (key.StartsWith("game_"))
+        {
+            localCover = _emulators.FindGameByThumbKey(key)?.CoverPath;
+        }
+
+        var b64 = await _youtube.GetCompressedThumbBase64Async(key, url, localCover);
+        if (!string.IsNullOrEmpty(b64))
+        {
+            await _hub.BroadcastAsync("thumb.data", new { key, mime = "image/jpeg", base64 = b64 });
+        }
+    }
+
+    private async Task PollMediaPlayerAsync()
+    {
+        if (!_mediaWebViewReady) return;
+        if (_state.Mode is not ("ytmusic" or "youtube" or "netflix" or "prime" or "disney")) return;
+
+        try
+        {
+            var raw = await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.getStatus()");
+            if (string.IsNullOrWhiteSpace(raw) || raw == "null") return;
+
+            using var doc = JsonDocument.Parse(raw);
+            var root = doc.RootElement;
+            if (!root.TryGetProperty("hasMedia", out var hm) || !hm.GetBoolean()) return;
+
+            bool paused = root.TryGetProperty("paused", out var pa) && pa.GetBoolean();
+            bool ended = root.TryGetProperty("ended", out var en) && en.GetBoolean();
+            double cur = root.TryGetProperty("currentTime", out var ct) ? ct.GetDouble() : 0;
+            double dur = root.TryGetProperty("duration", out var du) ? du.GetDouble() : 0;
+
+            bool changed =
+                _state.NowPlaying.IsPlaying != !paused ||
+                Math.Abs(_state.NowPlaying.PositionSec - cur) >= 1.5 ||
+                Math.Abs(_state.NowPlaying.DurationSec - dur) >= 1.5;
+
+            _state.NowPlaying.IsPlaying = !paused;
+            _state.NowPlaying.PositionSec = cur;
+            _state.NowPlaying.DurationSec = dur;
+
+            // Karaoke auto-advance when track ends!
+            if (ended && (_state.Mode == "ytmusic" || _state.Mode == "youtube") && _state.QueueIndex + 1 < _state.Queue.Count)
+            {
+                await PlayQueueIndexAsync(_state.QueueIndex + 1);
+                return;
+            }
+
+            if (changed) await BroadcastStateAsync();
+        }
+        catch { }
+    }
+
+    private async Task RefreshSystemStatusAsync(bool broadcast)
+    {
+        var (wifiOk, ssid) = await Task.Run(() => _system.GetWifiStatus());
+        var (audioName, gamepads) = await Task.Run(() => _system.GetAudioAndBluetoothDevices());
+
+        _state.System.Volume = _system.GetMasterVolume();
+        _state.System.Muted = _system.GetMuted();
+        _state.System.Brightness = _system.GetBrightness();
+        _state.System.WifiConnected = wifiOk;
+        _state.System.WifiSsid = ssid;
+        _state.System.BtAudioName = audioName;
+        _state.System.BtGamepads = gamepads;
+        _state.System.BtServerActive = _hub.Bluetooth.IsAdvertising;
+        _state.System.BtClientConnected = _hub.Bluetooth.IsClientConnected;
+        _state.System.WsClientsCount = _hub.WebSocket.ClientsCount;
+
+        if (broadcast) await BroadcastStateAsync();
+    }
+
+    private void ShowTvShell()
+    {
+        TvWebView.Visibility = Visibility.Visible;
+        MediaWebView.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowMediaLayer(string url)
+    {
+        if (_mediaWebViewReady) MediaWebView.CoreWebView2.Navigate(url);
+        MediaWebView.Visibility = Visibility.Visible;
+        TvWebView.Visibility = Visibility.Collapsed;
+    }
+
+    private void ShowToast(string text)
+    {
+        _state.Toast = new ToastState
+        {
+            Text = text,
+            Ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+        };
+
+        // Also show WPF HUD toast when streaming full-screen covers the TV shell!
+        if (MediaWebView.Visibility == Visibility.Visible)
+        {
+            StreamingToastText.Text = text;
+            StreamingToastBorder.Visibility = Visibility.Visible;
+            _toastTimer.Stop();
+            _toastTimer.Start();
+        }
+    }
+
+    private async Task BroadcastStateAsync() => await _hub.BroadcastAsync("state.snapshot", _state);
+
+    private void Window_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.F11)
+        {
+            _isFullscreen = !_isFullscreen;
+            WindowState = _isFullscreen ? WindowState.Maximized : WindowState.Normal;
+        }
+        else if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.Control)
+        {
+            Close();
+        }
+    }
+
+    private void MainWindow_Closing(object? sender, System.ComponentModel.CancelEventArgs e)
+    {
+        _mediaPollTimer.Stop();
+        _systemPollTimer.Stop();
+        _emulators.QuitActiveGame();
+        _hub.Dispose();
+        _youtube.Dispose();
+        _ota.Dispose();
+    }
+
+    private static string FormatServiceName(string s) => s switch
+    {
+        "ytmusic" => "YouTube Music",
+        "youtube" => "YouTube",
+        "netflix" => "Netflix",
+        "prime" => "Prime Video",
+        "disney" => "Disney+",
+        _ => s
+    };
+
+    private static string GetString(JsonElement? el, string key, string fallback = "") =>
+        el != null && el.Value.ValueKind == JsonValueKind.Object && el.Value.TryGetProperty(key, out var v)
+            ? (v.ValueKind == JsonValueKind.String ? v.GetString() ?? fallback : v.ToString())
+            : fallback;
+
+    private static int GetInt(JsonElement? el, string key, int fallback = 0) =>
+        el != null && el.Value.ValueKind == JsonValueKind.Object && el.Value.TryGetProperty(key, out var v) && v.TryGetInt32(out var i)
+            ? i : fallback;
+
+    private static double GetDouble(JsonElement? el, string key, double fallback = 0) =>
+        el != null && el.Value.ValueKind == JsonValueKind.Object && el.Value.TryGetProperty(key, out var v) && v.TryGetDouble(out var d)
+            ? d : fallback;
+
+    private static bool GetBool(JsonElement? el, string key, bool fallback = false) =>
+        el != null && el.Value.ValueKind == JsonValueKind.Object && el.Value.TryGetProperty(key, out var v) &&
+        (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
+            ? v.GetBoolean() : fallback;
+}

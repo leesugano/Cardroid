@@ -1,0 +1,93 @@
+name: Cardroid OTA Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+
+      - name: Setup .NET 9
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Setup JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Build Apple UI (TV + Remote)
+        working-directory: ui
+        run: |
+          npm ci
+          npm run build
+
+      - name: Stage Remote UI into Android APK
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path android/app/src/main/assets/www | Out-Null
+          Copy-Item -Recurse -Force ui/dist/remote/* android/app/src/main/assets/www/
+
+      - name: Publish CardroidHost (Windows x64)
+        working-directory: host/CardroidHost
+        run: dotnet publish -c Release -r win-x64 --self-contained true -p:PublishReadyToRun=false -o ../../release/CardroidHost-CHUWI
+
+      - name: Build Android APK
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.7'
+      - name: Assemble Debug APK
+        working-directory: android
+        run: gradle assembleDebug --no-daemon
+
+      - name: Package OTA Artifacts & Generate latest.json
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $ver = $tag.TrimStart('v')
+          $repo = "${{ github.repository }}"
+          $apkCode = [int]([regex]::Match((Get-Content android/app/build.gradle.kts -Raw), 'versionCode\s*=\s*(\d+)').Groups[1].Value)
+          $out = "release/ota"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+
+          Compress-Archive -Path "release/CardroidHost-CHUWI/*" -DestinationPath "$out/CardroidHost-win-x64.zip" -Force
+          Compress-Archive -Path "ui/dist/remote/*" -DestinationPath "$out/cardroid-remote-ui.zip" -Force
+          Copy-Item -Force "android/app/build/outputs/apk/debug/app-debug.apk" "$out/CardroidRemote-MI8Lite.apk"
+
+          function Sha($p) { (Get-FileHash -Algorithm SHA256 $p).Hash.ToLowerInvariant() }
+          $base = "https://github.com/$repo/releases/download/$tag"
+          $manifest = [ordered]@{
+            version = $ver
+            uiVersion = $ver
+            apkVersionCode = $apkCode
+            notes = "Release automática $tag"
+            publishedAt = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
+            host = @{ url = "$base/CardroidHost-win-x64.zip"; sha256 = Sha "$out/CardroidHost-win-x64.zip"; size = (Get-Item "$out/CardroidHost-win-x64.zip").Length }
+            remoteUi = @{ url = "$base/cardroid-remote-ui.zip"; sha256 = Sha "$out/cardroid-remote-ui.zip"; size = (Get-Item "$out/cardroid-remote-ui.zip").Length }
+            remoteApk = @{ url = "$base/CardroidRemote-MI8Lite.apk"; sha256 = Sha "$out/CardroidRemote-MI8Lite.apk"; size = (Get-Item "$out/CardroidRemote-MI8Lite.apk").Length }
+          }
+          $manifest | ConvertTo-Json -Depth 5 | Set-Content -Encoding UTF8 "$out/latest.json"
+
+      - name: Publish GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/ota/latest.json
+            release/ota/CardroidHost-win-x64.zip
+            release/ota/cardroid-remote-ui.zip
+            release/ota/CardroidRemote-MI8Lite.apk

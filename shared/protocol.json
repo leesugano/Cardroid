@@ -1,0 +1,62 @@
+{
+  "name": "Cardroid Protocol",
+  "version": "1.0.0",
+  "bluetooth": {
+    "serviceName": "CardroidHost",
+    "rfcommUuid": "e7c4a1b0-5d9f-4c8e-9a21-6b8d7f3e2c10",
+    "framing": "NDJSON (UTF-8 JSON line terminated with \\n)"
+  },
+  "websocket": {
+    "port": 48291,
+    "path": "/ws",
+    "note": "Used for USB development via 'adb reverse tcp:48291 tcp:48291' and optional LAN fallback"
+  },
+  "modes": [
+    "home",
+    "ytmusic",
+    "youtube",
+    "netflix",
+    "prime",
+    "disney",
+    "games",
+    "game_running",
+    "settings"
+  ],
+  "messages": {
+    "remoteToHost": [
+      "state.request",
+      "app.launch",
+      "media.command",
+      "youtube.search",
+      "queue.add",
+      "queue.playIndex",
+      "queue.remove",
+      "queue.move",
+      "queue.clear",
+      "input.key",
+      "input.text",
+      "input.mouse",
+      "games.list",
+      "games.launch",
+      "games.command",
+      "system.command",
+      "thumb.request",
+      "ota.hello",
+      "ota.setRepo",
+      "ota.check",
+      "ota.install",
+      "ota.transfer.ack",
+      "ping"
+    ],
+    "hostToRemote": [
+      "state.snapshot",
+      "search.results",
+      "games.library",
+      "thumb.data",
+      "ota.transfer.start",
+      "ota.transfer.chunk",
+      "ota.transfer.commit",
+      "pong"
+    ]
+  }
+}

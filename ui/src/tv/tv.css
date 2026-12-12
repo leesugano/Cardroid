@@ -1,0 +1,647 @@
+.tv-root {
+  position: relative;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  z-index: 1;
+  padding: 28px 44px 36px;
+  gap: 24px;
+}
+
+.tv-root.overlay-only {
+  background: transparent !important;
+  pointer-events: none;
+}
+
+/* Top Status Pill Bar (Apple CarPlay / tvOS) */
+.tv-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  z-index: 10;
+}
+
+.tv-brand-pill {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 10px 20px;
+  border-radius: var(--radius-pill);
+}
+
+.tv-brand-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--apple-green);
+  box-shadow: 0 0 12px var(--apple-green);
+}
+
+.tv-brand-dot.offline {
+  background: var(--apple-orange);
+  box-shadow: 0 0 10px var(--apple-orange);
+}
+
+.tv-brand-title {
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+.tv-brand-sub {
+  font-size: 14px;
+  color: var(--label-secondary);
+  font-weight: 500;
+}
+
+.tv-status-group {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.tv-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  border-radius: var(--radius-pill);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--label-primary);
+}
+
+.tv-clock {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  padding: 10px 22px;
+  border-radius: var(--radius-pill);
+}
+
+/* Main Content Stage */
+.tv-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 26px;
+}
+
+/* Hero Spotlight Card (Apple TV style) */
+.tv-hero {
+  position: relative;
+  border-radius: var(--radius-xl);
+  padding: 36px 44px;
+  min-height: 290px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 36px;
+  overflow: hidden;
+}
+
+.tv-hero-bg {
+  position: absolute;
+  inset: 0;
+  background-size: cover;
+  background-position: center;
+  filter: blur(42px) saturate(160%) brightness(0.42);
+  transform: scale(1.15);
+  z-index: 0;
+}
+
+.tv-hero-content {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-width: 66%;
+}
+
+.tv-hero-eyebrow {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--apple-teal);
+}
+
+.tv-hero-title {
+  font-family: var(--font-display);
+  font-size: 46px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  line-height: 1.08;
+  margin: 0;
+}
+
+.tv-hero-subtitle {
+  font-size: 20px;
+  color: var(--label-secondary);
+  margin: 0;
+  line-height: 1.35;
+}
+
+.tv-hero-actions {
+  display: flex;
+  gap: 12px;
+  margin-top: 8px;
+}
+
+.tv-hero-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  padding: 13px 24px;
+  border-radius: var(--radius-pill);
+  border: none;
+  font-size: 16px;
+  font-weight: 600;
+  color: #fff;
+  background: rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(20px);
+}
+
+.tv-hero-btn.primary {
+  background: #ffffff;
+  color: #000000;
+}
+
+.tv-hero-art {
+  position: relative;
+  z-index: 1;
+  width: 220px;
+  height: 220px;
+  border-radius: 26px;
+  overflow: hidden;
+  flex-shrink: 0;
+  box-shadow: 0 24px 54px rgba(0, 0, 0, 0.55);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.tv-hero-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+/* App Shelf Grid (6 Apple TV Squircle Cards) */
+.tv-section-label {
+  font-family: var(--font-display);
+  font-size: 19px;
+  font-weight: 600;
+  color: var(--label-secondary);
+  letter-spacing: -0.015em;
+  margin: 0 0 14px 4px;
+}
+
+.tv-app-grid {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 22px;
+  flex: 1;
+  min-height: 0;
+}
+
+.tv-app-tile {
+  position: relative;
+  border-radius: 28px;
+  padding: 28px 30px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  overflow: hidden;
+  text-align: left;
+}
+
+.tv-app-tile::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 20% 0%, rgba(255, 255, 255, 0.22), transparent 62%);
+  pointer-events: none;
+}
+
+.tv-app-tile:hover,
+.tv-app-tile.focused {
+  transform: scale(1.035) translateY(-4px);
+  box-shadow: var(--shadow-focus);
+}
+
+.tv-app-tile-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.tv-app-badge {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 5px 12px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(10px);
+}
+
+.tv-app-name {
+  font-family: var(--font-display);
+  font-size: 30px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 0;
+}
+
+.tv-app-desc {
+  font-size: 15px;
+  opacity: 0.85;
+  margin: 4px 0 0;
+}
+
+/* ========================================================
+   KARAOKE / APPLE MUSIC STAGE (14" 3:2 Split Layout)
+   ======================================================== */
+.tv-karaoke {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 1.25fr 1fr;
+  gap: 32px;
+  align-items: stretch;
+}
+
+.tv-now-stage {
+  border-radius: var(--radius-xl);
+  padding: 40px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  align-items: center;
+  text-align: center;
+}
+
+.tv-album-art-lg {
+  width: 340px;
+  height: 340px;
+  border-radius: 30px;
+  overflow: hidden;
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.65);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  background: rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 600ms var(--spring);
+}
+
+.tv-album-art-lg.paused {
+  transform: scale(0.92);
+}
+
+.tv-album-art-lg img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-track-meta {
+  width: 100%;
+  margin-top: 24px;
+}
+
+.tv-track-title {
+  font-family: var(--font-display);
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-track-artist {
+  font-size: 21px;
+  color: var(--label-secondary);
+  margin: 6px 0 0;
+}
+
+.tv-progress-wrap {
+  width: 100%;
+  margin-top: 22px;
+}
+
+.tv-progress-track {
+  height: 8px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+
+.tv-progress-fill {
+  height: 100%;
+  border-radius: 99px;
+  background: #ffffff;
+  transition: width 350ms linear;
+}
+
+.tv-progress-times {
+  display: flex;
+  justify-content: space-between;
+  font-size: 14px;
+  color: var(--label-secondary);
+  margin-top: 8px;
+}
+
+/* Queue Panel */
+.tv-queue-panel {
+  border-radius: var(--radius-xl);
+  padding: 28px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.tv-queue-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 16px;
+  border-bottom: 1px solid var(--separator);
+  margin-bottom: 14px;
+}
+
+.tv-queue-header h2 {
+  font-family: var(--font-display);
+  font-size: 24px;
+  margin: 0;
+  letter-spacing: -0.02em;
+}
+
+.tv-queue-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.tv-queue-item {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 14px;
+  border-radius: 18px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid transparent;
+}
+
+.tv-queue-item.current {
+  background: rgba(255, 45, 85, 0.22);
+  border-color: rgba(255, 45, 85, 0.45);
+}
+
+.tv-queue-idx {
+  width: 26px;
+  text-align: center;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--label-secondary);
+}
+
+.tv-queue-thumb {
+  width: 52px;
+  height: 52px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: rgba(255, 255, 255, 0.08);
+  flex-shrink: 0;
+}
+
+.tv-queue-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.tv-queue-title {
+  font-size: 17px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tv-queue-sub {
+  font-size: 14px;
+  color: var(--label-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ========================================================
+   ARCADE / GAMES VIEW
+   ======================================================== */
+.tv-games-view {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+}
+
+.tv-console-pills {
+  display: flex;
+  gap: 10px;
+}
+
+.tv-console-pill {
+  padding: 11px 22px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--label-primary);
+  font-size: 16px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tv-console-pill.active {
+  background: #ffffff;
+  color: #000000;
+}
+
+.tv-games-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 20px;
+  align-content: start;
+}
+
+.tv-game-card {
+  border-radius: 22px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+}
+
+.tv-game-cover {
+  aspect-ratio: 4 / 3;
+  background: linear-gradient(145deg, rgba(142, 68, 255, 0.35), rgba(10, 132, 255, 0.25));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
+  overflow: hidden;
+}
+
+.tv-game-cover img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tv-game-console-tag {
+  position: absolute;
+  top: 12px;
+  left: 12px;
+  padding: 4px 10px;
+  border-radius: var(--radius-pill);
+  font-size: 12px;
+  font-weight: 700;
+  background: rgba(0, 0, 0, 0.6);
+  color: #fff;
+  backdrop-filter: blur(10px);
+}
+
+.tv-game-meta {
+  padding: 16px 18px;
+}
+
+.tv-game-title {
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 700;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* ========================================================
+   SETTINGS / CAR SYSTEM VIEW
+   ======================================================== */
+.tv-settings-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 24px;
+}
+
+.tv-settings-card {
+  border-radius: var(--radius-xl);
+  padding: 28px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.tv-settings-card h3 {
+  font-family: var(--font-display);
+  font-size: 22px;
+  margin: 0;
+}
+
+.tv-kv {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 10px 0;
+  border-bottom: 1px solid var(--separator);
+  font-size: 16px;
+}
+
+.tv-kv:last-child {
+  border-bottom: none;
+}
+
+.tv-kv span:first-child {
+  color: var(--label-secondary);
+}
+
+.tv-kv span:last-child {
+  font-weight: 600;
+}
+
+/* ========================================================
+   FLOATING APPLE HUD TOAST (Volume / Brightness / Queue)
+   ======================================================== */
+.tv-toast {
+  position: fixed;
+  top: 26px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1000;
+  padding: 14px 28px;
+  border-radius: var(--radius-pill);
+  font-family: var(--font-display);
+  font-size: 18px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  animation: toastPop 320ms var(--spring);
+}
+
+@keyframes toastPop {
+  from {
+    opacity: 0;
+    transform: translate(-50%, -18px) scale(0.92);
+  }
+  to {
+    opacity: 1;
+    transform: translate(-50%, 0) scale(1);
+  }
+}
+
+/* Equalizer Animation */
+.eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+}
+
+.eq-bars span {
+  width: 3.5px;
+  border-radius: 3px;
+  background: var(--apple-pink);
+  animation: eqPulse 900ms ease-in-out infinite alternate;
+}
+
+.eq-bars span:nth-child(2) { animation-delay: 180ms; }
+.eq-bars span:nth-child(3) { animation-delay: 360ms; }
+.eq-bars span:nth-child(4) { animation-delay: 520ms; }
+
+@keyframes eqPulse {
+  from { height: 4px; }
+  to { height: 18px; }
+}

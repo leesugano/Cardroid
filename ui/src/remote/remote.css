@@ -1,0 +1,887 @@
+.remote-root {
+  position: relative;
+  z-index: 1;
+  width: 100vw;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
+  padding-top: max(env(safe-area-inset-top), 32px);
+  padding-bottom: max(env(safe-area-inset-bottom), 10px);
+}
+
+/* ========================================================
+   DYNAMIC ISLAND TOP BAR (MI 8 Lite Vertical)
+   ======================================================== */
+.island-wrap {
+  padding: 6px 16px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.dynamic-island {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: var(--radius-pill);
+  background: rgba(12, 12, 16, 0.90);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: #ffffff;
+}
+
+[data-theme="light"] .dynamic-island {
+  background: rgba(24, 24, 28, 0.92);
+}
+
+.island-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.status-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+
+.status-dot.bt {
+  background: var(--apple-blue);
+  box-shadow: 0 0 10px var(--apple-blue);
+}
+
+.status-dot.usb {
+  background: var(--apple-green);
+  box-shadow: 0 0 10px var(--apple-green);
+}
+
+.status-dot.off {
+  background: var(--apple-red);
+  box-shadow: 0 0 10px var(--apple-red);
+}
+
+.island-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.island-badge {
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.14);
+  flex-shrink: 0;
+}
+
+.island-icon-btn {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--label-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.island-icon-btn.active {
+  background: var(--apple-indigo);
+  color: #fff;
+  border-color: transparent;
+}
+
+/* ========================================================
+   MAIN SCROLLABLE CONTENT AREA
+   ======================================================== */
+.remote-content {
+  flex: 1;
+  min-height: 0;
+  padding: 6px 16px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.section-heading {
+  font-family: var(--font-display);
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  margin: 2px 2px 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.section-sub {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--label-secondary);
+}
+
+/* ========================================================
+   HOME TAB — APPLE SQUIRCLE APP GRID + QUICK SLIDERS
+   ======================================================== */
+.remote-app-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.remote-app-card {
+  position: relative;
+  height: 112px;
+  border-radius: 24px;
+  padding: 15px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: #ffffff;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.32);
+  text-align: left;
+  overflow: hidden;
+}
+
+.remote-app-card.active {
+  box-shadow: 0 0 0 2.5px #ffffff, 0 14px 30px rgba(0, 0, 0, 0.45);
+}
+
+.remote-app-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: radial-gradient(circle at 18% 0%, rgba(255, 255, 255, 0.24), transparent 65%);
+  pointer-events: none;
+}
+
+.remote-app-name {
+  font-family: var(--font-display);
+  font-size: 16.5px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+.remote-app-sub {
+  font-size: 11.5px;
+  opacity: 0.85;
+}
+
+/* Control Center Sliders */
+.cc-card {
+  border-radius: 24px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.cc-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.cc-slider-icon {
+  width: 34px;
+  height: 34px;
+  border-radius: 12px;
+  background: var(--glass-bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--label-primary);
+  flex-shrink: 0;
+  border: none;
+}
+
+.cc-slider-track {
+  flex: 1;
+  position: relative;
+  height: 34px;
+  border-radius: 14px;
+  background: var(--glass-bg-subtle);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+}
+
+.cc-slider-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  background: rgba(255, 255, 255, 0.88);
+  border-radius: 14px;
+  pointer-events: none;
+  transition: width 80ms linear;
+}
+
+[data-theme="light"] .cc-slider-fill {
+  background: var(--apple-blue);
+}
+
+.cc-slider-input {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  opacity: 0;
+  cursor: pointer;
+}
+
+.cc-slider-val {
+  width: 38px;
+  text-align: right;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--label-secondary);
+}
+
+/* ========================================================
+   APPLE SEGMENTED CONTROL
+   ======================================================== */
+.segmented {
+  display: flex;
+  padding: 4px;
+  border-radius: 14px;
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border);
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.segmented button {
+  flex: 1;
+  height: 36px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--label-secondary);
+  font-size: 13.5px;
+  font-weight: 600;
+  transition: all 220ms var(--spring);
+}
+
+.segmented button.active {
+  background: var(--glass-bg-strong);
+  color: var(--label-primary);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.25);
+}
+
+/* ========================================================
+   MUSIC / KARAOKE TAB
+   ======================================================== */
+.search-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 10px 6px 14px;
+  border-radius: 16px;
+  flex-shrink: 0;
+}
+
+.search-bar input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: var(--label-primary);
+  font-size: 15px;
+  padding: 8px 0;
+}
+
+.search-bar input::placeholder {
+  color: var(--label-tertiary);
+}
+
+.search-go-btn {
+  padding: 8px 14px;
+  border-radius: 12px;
+  border: none;
+  background: var(--apple-red);
+  color: #fff;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.chip-row {
+  display: flex;
+  gap: 8px;
+  flex-shrink: 0;
+  padding-bottom: 2px;
+}
+
+.chip {
+  padding: 7px 14px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-subtle);
+  color: var(--label-primary);
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chip.active {
+  background: #ffffff;
+  color: #000000;
+}
+
+.media-list {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.media-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 18px;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+}
+
+.media-row.playing {
+  border-color: rgba(255, 45, 85, 0.55);
+  background: rgba(255, 45, 85, 0.14);
+}
+
+.media-thumb {
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
+  object-fit: cover;
+  background: var(--glass-bg-subtle);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.media-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.media-info {
+  flex: 1;
+  min-width: 0;
+}
+
+.media-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  line-height: 1.25;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.media-sub {
+  font-size: 12px;
+  color: var(--label-secondary);
+  margin-top: 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.media-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.pill-btn {
+  border: none;
+  border-radius: var(--radius-pill);
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+}
+
+.pill-btn.primary {
+  background: var(--apple-pink);
+  color: #fff;
+}
+
+.pill-btn.subtle {
+  background: var(--glass-bg-hover);
+  color: var(--label-primary);
+}
+
+.pill-btn.danger {
+  background: rgba(255, 55, 95, 0.18);
+  color: var(--apple-red);
+}
+
+/* Apple Music Now Playing Card inside Queue Tab */
+.np-card {
+  border-radius: 24px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  flex-shrink: 0;
+}
+
+.np-top {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+.np-art {
+  width: 68px;
+  height: 68px;
+  border-radius: 16px;
+  overflow: hidden;
+  background: var(--glass-bg-subtle);
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.np-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.np-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 28px;
+}
+
+.np-circle {
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  border: none;
+  background: #ffffff;
+  color: #000000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.np-ghost {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  border: none;
+  background: var(--glass-bg-subtle);
+  color: var(--label-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* ========================================================
+   REMOTE TAB — APPLE TV SIRI REMOTE CLICKPAD + D-PAD
+   ======================================================== */
+.clickpad-area {
+  flex: 1;
+  min-height: 220px;
+  border-radius: 34px;
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  overflow: hidden;
+}
+
+.clickpad-hint {
+  text-align: center;
+  color: var(--label-tertiary);
+  font-size: 13.5px;
+  pointer-events: none;
+}
+
+.clickpad-scroll-strip {
+  position: absolute;
+  right: 10px;
+  top: 24px;
+  bottom: 24px;
+  width: 34px;
+  border-radius: var(--radius-pill);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 0;
+  font-size: 11px;
+  color: var(--label-tertiary);
+}
+
+/* D-Pad Circle */
+.dpad-ring {
+  width: 248px;
+  height: 248px;
+  border-radius: 50%;
+  background: var(--glass-bg-subtle);
+  border: 1px solid var(--glass-border);
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dpad-btn {
+  position: absolute;
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  border: none;
+  background: transparent;
+  color: var(--label-primary);
+  font-size: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.dpad-btn.up { top: 8px; left: 50%; transform: translateX(-50%); }
+.dpad-btn.down { bottom: 8px; left: 50%; transform: translateX(-50%); }
+.dpad-btn.left { left: 8px; top: 50%; transform: translateY(-50%); }
+.dpad-btn.right { right: 8px; top: 50%; transform: translateY(-50%); }
+
+.dpad-ok {
+  width: 92px;
+  height: 92px;
+  border-radius: 50%;
+  border: 1px solid var(--glass-specular);
+  background: var(--glass-bg-strong);
+  color: var(--label-primary);
+  font-family: var(--font-display);
+  font-size: 17px;
+  font-weight: 700;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+}
+
+.remote-action-row {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.remote-round-btn {
+  height: 54px;
+  border-radius: 18px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--label-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.remote-transport-row {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr 1fr;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.remote-transport-btn {
+  height: 58px;
+  border-radius: 20px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--label-primary);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.remote-transport-btn.play {
+  background: #ffffff;
+  color: #000000;
+  border-color: transparent;
+}
+
+/* ========================================================
+   GAMES / ARCADE & GAME COMPANION TAB
+   ======================================================== */
+.remote-games-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+  align-content: start;
+}
+
+.remote-game-card {
+  border-radius: 20px;
+  overflow: hidden;
+  background: var(--glass-bg);
+  border: 1px solid var(--glass-border);
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 0;
+  color: var(--label-primary);
+}
+
+.remote-game-art {
+  aspect-ratio: 4 / 3;
+  background: linear-gradient(145deg, rgba(142, 68, 255, 0.35), rgba(10, 132, 255, 0.25));
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.remote-game-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.remote-game-tag {
+  position: absolute;
+  top: 8px;
+  left: 8px;
+  padding: 3px 8px;
+  border-radius: var(--radius-pill);
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+.remote-game-name {
+  padding: 10px 12px;
+  font-size: 13.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.companion-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 12px;
+}
+
+.companion-btn {
+  height: 76px;
+  border-radius: 22px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg);
+  color: var(--label-primary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.companion-btn.active {
+  background: var(--apple-purple);
+  color: #fff;
+  border-color: transparent;
+}
+
+.companion-btn.exit {
+  grid-column: span 2;
+  height: 58px;
+  flex-direction: row;
+  background: rgba(255, 55, 95, 0.2);
+  color: var(--apple-red);
+  border-color: rgba(255, 55, 95, 0.4);
+}
+
+/* ========================================================
+   CAR SYSTEM / SETTINGS TAB
+   ======================================================== */
+.settings-group {
+  border-radius: 22px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.settings-group-title {
+  font-size: 12px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--label-secondary);
+}
+
+.settings-row-btn {
+  width: 100%;
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--glass-border);
+  background: var(--glass-bg-subtle);
+  color: var(--label-primary);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 14.5px;
+  font-weight: 600;
+}
+
+.login-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 8px;
+}
+
+.power-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+
+/* ========================================================
+   MINI NOW PLAYING BAR + APPLE BOTTOM TAB BAR
+   ======================================================== */
+.mini-player {
+  margin: 0 16px 8px;
+  padding: 8px 12px;
+  border-radius: 20px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.mini-art {
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--glass-bg-subtle);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.mini-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.tab-bar {
+  margin: 0 14px 4px;
+  padding: 6px;
+  border-radius: 26px;
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.tab-item {
+  height: 54px;
+  border-radius: 20px;
+  border: none;
+  background: transparent;
+  color: var(--label-secondary);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-size: 10.5px;
+  font-weight: 600;
+}
+
+.tab-item.active {
+  background: var(--glass-bg-hover);
+  color: var(--apple-blue);
+}
+
+/* ========================================================
+   APPLE MODAL SHEET (Keyboard / Bluetooth Picker)
+   ======================================================== */
+.sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+  background: rgba(0, 0, 0, 0.58);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.sheet-panel {
+  width: 100%;
+  max-height: 78vh;
+  border-radius: 28px 28px 0 0;
+  padding: 16px 18px max(env(safe-area-inset-bottom), 22px);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  animation: sheetSlideUp 280ms var(--spring);
+}
+
+@keyframes sheetSlideUp {
+  from { transform: translateY(100%); }
+  to { transform: translateY(0); }
+}
+
+.sheet-handle {
+  width: 40px;
+  height: 5px;
+  border-radius: 99px;
+  background: var(--glass-specular);
+  margin: 0 auto;
+}
