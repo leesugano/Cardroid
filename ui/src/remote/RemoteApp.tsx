@@ -99,6 +99,8 @@ export const RemoteApp: React.FC = () => {
     romsRoot: 'C:\\Cardroid\\Roms',
   });
   const [selectedConsole, setSelectedConsole] = useState('all');
+  const [gameQuery, setGameQuery] = useState('');
+  const [visibleGamesCount, setVisibleGamesCount] = useState(24);
 
   // Connection sheet & Bluetooth devices
   const [showConnSheet, setShowConnSheet] = useState(false);
@@ -330,9 +332,21 @@ export const RemoteApp: React.FC = () => {
   };
 
   const filteredGames = useMemo(() => {
-    if (selectedConsole === 'all') return library.games;
-    return library.games.filter((g) => g.console === selectedConsole);
-  }, [library.games, selectedConsole]);
+    const q = gameQuery.trim().toLowerCase();
+    return library.games.filter((g) => {
+      if (selectedConsole !== 'all' && g.console !== selectedConsole) return false;
+      if (q && !g.title.toLowerCase().includes(q) && !g.consoleName.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [library.games, selectedConsole, gameQuery]);
+
+  // Lazy-request cover thumbnails for currently visible games slice (cached on phone disk!)
+  useEffect(() => {
+    if (tab !== 'games') return;
+    filteredGames.slice(0, visibleGamesCount).forEach((g) => {
+      if (g.hasThumb && g.thumbKey) transport.requestThumb(g.thumbKey);
+    });
+  }, [tab, filteredGames, visibleGamesCount]);
 
   const ambientColor = useMemo(() => {
     if (tab === 'music') return '#ff2d55';
@@ -1102,14 +1116,38 @@ export const RemoteApp: React.FC = () => {
                   <div className="section-heading">
                     <span>Arcade</span>
                     <span className="section-sub">
-                      {library.retroArchFound ? 'RetroArch OK' : 'RetroArch pendente'}
+                      {library.retroArchFound ? `RetroArch OK · ${filteredGames.length}` : 'RetroArch pendente'}
                     </span>
+                  </div>
+
+                  <div className="search-bar apple-glass" style={{ padding: '4px 12px' }}>
+                    <IconSearch size={17} />
+                    <input
+                      type="text"
+                      value={gameQuery}
+                      onChange={(e) => {
+                        setGameQuery(e.target.value);
+                        setVisibleGamesCount(24);
+                      }}
+                      placeholder={`Buscar entre ${library.games.length} jogos...`}
+                    />
+                    {gameQuery && (
+                      <button
+                        className="pill-btn subtle"
+                        onClick={() => setGameQuery('')}
+                      >
+                        ✕
+                      </button>
+                    )}
                   </div>
 
                   <div className="chip-row scroll-x">
                     <button
                       className={`chip pressable ${selectedConsole === 'all' ? 'active' : ''}`}
-                      onClick={() => setSelectedConsole('all')}
+                      onClick={() => {
+                        setSelectedConsole('all');
+                        setVisibleGamesCount(24);
+                      }}
                     >
                       Todos ({library.games.length})
                     </button>
@@ -1117,7 +1155,10 @@ export const RemoteApp: React.FC = () => {
                       <button
                         key={c.id}
                         className={`chip pressable ${selectedConsole === c.id ? 'active' : ''}`}
-                        onClick={() => setSelectedConsole(c.id)}
+                        onClick={() => {
+                          setSelectedConsole(c.id);
+                          setVisibleGamesCount(24);
+                        }}
                       >
                         {c.shortName} ({c.count})
                       </button>
@@ -1125,7 +1166,7 @@ export const RemoteApp: React.FC = () => {
                   </div>
 
                   <div className="remote-games-grid scroll-y">
-                    {filteredGames.map((game) => {
+                    {filteredGames.slice(0, visibleGamesCount).map((game) => {
                       void thumbTick;
                       const cover = transport.getCachedThumb(game.thumbKey);
                       return (
@@ -1145,6 +1186,18 @@ export const RemoteApp: React.FC = () => {
                         </button>
                       );
                     })}
+                    {visibleGamesCount < filteredGames.length && (
+                      <button
+                        className="pill-btn subtle pressable"
+                        style={{ gridColumn: 'span 2', height: 46, fontSize: 14 }}
+                        onClick={() => {
+                          transport.haptic('light');
+                          setVisibleGamesCount((c) => c + 24);
+                        }}
+                      >
+                        Mostrar mais jogos ({filteredGames.length - visibleGamesCount} restantes)
+                      </button>
+                    )}
                   </div>
                 </>
               )}

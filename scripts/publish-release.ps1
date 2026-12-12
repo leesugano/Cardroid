@@ -25,14 +25,15 @@ $Root = Split-Path -Parent $PSScriptRoot
 Write-Host "`n[1/4] Atualizando versão para v$Version (APK #$ApkCode)..." -ForegroundColor Cyan
 
 $otaCs = "$Root\host\CardroidHost\Services\OtaUpdateService.cs"
-(Get-Content $otaCs -Raw) -replace 'CurrentHostVersion\s*=\s*"[^"]+"', "CurrentHostVersion = `"$Version`"" |
-    Set-Content -Encoding UTF8 $otaCs
+$utf8NoBom = New-Object System.Text.UTF8Encoding($false)
+$otaText = [System.IO.File]::ReadAllText($otaCs, $utf8NoBom) -replace 'CurrentHostVersion\s*=\s*"[^"]+"', "CurrentHostVersion = `"$Version`""
+[System.IO.File]::WriteAllText($otaCs, $otaText, $utf8NoBom)
 
 $appGradle = "$Root\android\app\build.gradle.kts"
-$gText = Get-Content $appGradle -Raw
+$gText = [System.IO.File]::ReadAllText($appGradle, $utf8NoBom)
 $gText = $gText -replace 'versionCode\s*=\s*\d+', "versionCode = $ApkCode"
 $gText = $gText -replace 'versionName\s*=\s*"[^"]+"', "versionName = `"$Version`""
-Set-Content -Encoding UTF8 $appGradle $gText
+[System.IO.File]::WriteAllText($appGradle, $gText, $utf8NoBom)
 
 # 2. Compilar tudo (UI + Host + APK)
 Write-Host "`n[2/4] Compilando UI, CardroidHost e APK Android..." -ForegroundColor Cyan

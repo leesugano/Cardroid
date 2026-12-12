@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.IO;
 using System.IO.Compression;
 using System.Net.Http;
@@ -38,7 +38,7 @@ public sealed class OtaManifest
 /// </summary>
 public sealed class OtaUpdateService : IDisposable
 {
-    public const string CurrentHostVersion = "1.2.2";
+    public const string CurrentHostVersion = "1.2.3";
     private const int ChunkBytes = 12 * 1024; // 12 KB raw -> ~16 KB base64 (Bluetooth-friendly!)
     private const int ChunkPaceMs = 35;
 
@@ -75,11 +75,11 @@ public sealed class OtaUpdateService : IDisposable
         State.CurrentHostVersion = CurrentHostVersion;
         if (string.IsNullOrWhiteSpace(State.GithubRepo))
         {
-            State.Detail = "Informe seu repositÃ³rio GitHub (ex: usuario/cardroid) para ativar OTA.";
+            State.Detail = "Informe seu reposit�rio GitHub (ex: usuario/cardroid) para ativar OTA.";
         }
         else if (State.Status == "idle")
         {
-            State.Detail = $"Pronto para verificar atualizaÃ§Ãµes em {State.GithubRepo}.";
+            State.Detail = $"Pronto para verificar atualiza��es em {State.GithubRepo}.";
         }
     }
 
@@ -95,7 +95,7 @@ public sealed class OtaUpdateService : IDisposable
         _config.Current.GithubRepo = repo;
         _config.Save();
         SyncRepoFromConfig();
-        NotifyToast?.Invoke(string.IsNullOrWhiteSpace(repo) ? "RepositÃ³rio OTA removido" : $"OTA: {repo}");
+        NotifyToast?.Invoke(string.IsNullOrWhiteSpace(repo) ? "Reposit�rio OTA removido" : $"OTA: {repo}");
         await EmitStateAsync();
 
         if (!string.IsNullOrWhiteSpace(repo))
@@ -127,7 +127,7 @@ public sealed class OtaUpdateService : IDisposable
         else if (status == "error")
         {
             State.Status = "error";
-            State.Detail = string.IsNullOrWhiteSpace(detail) ? "Falha ao aplicar atualizaÃ§Ã£o no celular." : detail;
+            State.Detail = string.IsNullOrWhiteSpace(detail) ? "Falha ao aplicar atualiza��o no celular." : detail;
             NotifyToast?.Invoke(State.Detail);
         }
         await EmitStateAsync();
@@ -142,7 +142,7 @@ public sealed class OtaUpdateService : IDisposable
             if (!silent)
             {
                 State.Status = "error";
-                State.Detail = "Configure o repositÃ³rio GitHub (usuario/repositorio) primeiro.";
+                State.Detail = "Configure o reposit�rio GitHub (usuario/repositorio) primeiro.";
                 await EmitStateAsync();
             }
             return;
@@ -164,7 +164,7 @@ public sealed class OtaUpdateService : IDisposable
             {
                 State.Status = "error";
                 State.Detail = resp.StatusCode == System.Net.HttpStatusCode.NotFound
-                    ? "Nenhuma release com latest.json encontrada ainda neste repositÃ³rio."
+                    ? "Nenhuma release com latest.json encontrada ainda neste reposit�rio."
                     : $"Erro HTTP {(int)resp.StatusCode} ao consultar GitHub Releases.";
                 return;
             }
@@ -174,7 +174,7 @@ public sealed class OtaUpdateService : IDisposable
             if (manifest == null || string.IsNullOrWhiteSpace(manifest.Version))
             {
                 State.Status = "error";
-                State.Detail = "Manifesto latest.json invÃ¡lido.";
+                State.Detail = "Manifesto latest.json inv�lido.";
                 return;
             }
 
@@ -188,14 +188,14 @@ public sealed class OtaUpdateService : IDisposable
             if (State.UpdateAvailable)
             {
                 State.Status = "available";
-                State.Detail = $"VersÃ£o v{manifest.Version} pronta para instalar no carro e celular.";
-                NotifyToast?.Invoke($"AtualizaÃ§Ã£o v{manifest.Version} disponÃ­vel!");
+                State.Detail = $"Vers�o v{manifest.Version} pronta para instalar no carro e celular.";
+                NotifyToast?.Invoke($"Atualiza��o v{manifest.Version} dispon�vel!");
             }
             else
             {
                 State.Status = "up_to_date";
                 State.Detail = $"Cardroid atualizado (v{CurrentHostVersion}).";
-                if (!silent) NotifyToast?.Invoke("Cardroid jÃ¡ estÃ¡ atualizado!");
+                if (!silent) NotifyToast?.Invoke("Cardroid j� est� atualizado!");
             }
         }
         catch (Exception ex)
@@ -230,7 +230,7 @@ public sealed class OtaUpdateService : IDisposable
                 if (!remoteConnected)
                 {
                     State.Status = "error";
-                    State.Detail = "Conecte o MI 8 Lite para receber a atualizaÃ§Ã£o do APK.";
+                    State.Detail = "Conecte o MI 8 Lite para receber a atualiza��o do APK.";
                     await EmitStateAsync();
                     return;
                 }
@@ -252,7 +252,7 @@ public sealed class OtaUpdateService : IDisposable
             bool hostNeedsUpdate = CompareSemVer(m.Version, CurrentHostVersion) > 0;
             if (hostNeedsUpdate && m.Host != null && !string.IsNullOrWhiteSpace(m.Host.Url))
             {
-                var hostZip = await DownloadAndVerifyAsync(m.Host, "host_update.zip", "Baixando atualizaÃ§Ã£o do CardroidHost...");
+                var hostZip = await DownloadAndVerifyAsync(m.Host, "host_update.zip", "Baixando atualiza��o do CardroidHost...");
                 await ApplyHostZipAndRestartAsync(hostZip, m.Version);
                 return;
             }
@@ -266,8 +266,8 @@ public sealed class OtaUpdateService : IDisposable
         catch (Exception ex)
         {
             State.Status = "error";
-            State.Detail = $"Erro na atualizaÃ§Ã£o OTA: {ex.Message}";
-            NotifyToast?.Invoke("Falha na atualizaÃ§Ã£o OTA");
+            State.Detail = $"Erro na atualiza��o OTA: {ex.Message}";
+            NotifyToast?.Invoke("Falha na atualiza��o OTA");
         }
         finally
         {
@@ -347,7 +347,7 @@ public sealed class OtaUpdateService : IDisposable
             if (!actual.Equals(artifact.Sha256, StringComparison.OrdinalIgnoreCase))
             {
                 File.Delete(destPath);
-                throw new InvalidOperationException("Hash SHA-256 invÃ¡lido apÃ³s download.");
+                throw new InvalidOperationException("Hash SHA-256 inv�lido ap�s download.");
             }
         }
         return destPath;

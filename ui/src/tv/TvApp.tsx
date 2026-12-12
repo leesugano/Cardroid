@@ -154,6 +154,14 @@ export const TvApp: React.FC = () => {
     return library.games.filter((g) => g.console === selectedConsole);
   }, [library.games, selectedConsole]);
 
+  // Request cover thumbnails for visible games in TV Arcade view
+  useEffect(() => {
+    if (state.mode !== 'games') return;
+    filteredGames.slice(0, 32).forEach((g) => {
+      if (g.hasThumb && g.thumbKey) transport.requestThumb(g.thumbKey);
+    });
+  }, [state.mode, filteredGames]);
+
   const ambientColor = useMemo(() => {
     switch (state.mode) {
       case 'ytmusic':
@@ -476,7 +484,8 @@ export const TvApp: React.FC = () => {
               </div>
 
               <div className="tv-games-grid scroll-y">
-                {filteredGames.map((game) => {
+                {filteredGames.slice(0, 48).map((game) => {
+                  void thumbTick;
                   const cover = transport.getCachedThumb(game.thumbKey);
                   return (
                     <div
