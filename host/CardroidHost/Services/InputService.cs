@@ -4,7 +4,9 @@ namespace CardroidHost.Services;
 
 /// <summary>
 /// Hardware-level Win32 SendInput injector for Apple TV Clickpad mouse movement,
-/// clicks, scrolling, D-Pad navigation, and Unicode text entry (accents included).
+/// clicks, scrolling, D-Pad navigation, and real keyboard/Unicode typing.
+/// Uses genuine virtual-key + hardware scancode for ASCII digits/letters (required by
+/// strict React/Netflix PIN & OTP inputs!) and KEYEVENTF_UNICODE for accents/symbols.
 /// </summary>
 public sealed class InputService
 {
@@ -20,6 +22,7 @@ public sealed class InputService
 
     private const uint KEYEVENTF_KEYUP = 0x0002;
     private const uint KEYEVENTF_UNICODE = 0x0004;
+    private const ushort VK_SHIFT = 0x10;
 
     [StructLayout(LayoutKind.Sequential)]
     private struct INPUT
@@ -58,6 +61,12 @@ public sealed class InputService
 
     [DllImport("user32.dll", SetLastError = true)]
     private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+    [DllImport("user32.dll")]
+    private static extern short VkKeyScanW(char ch);
+
+    [DllImport("user32.dll")]
+    private static extern uint MapVirtualKeyW(uint uCode, uint uMapType);
 
     public void MoveMouse(int dx, int dy)
     {
@@ -101,10 +110,11 @@ public sealed class InputService
 
     public void PressVirtualKey(ushort vk)
     {
+        ushort scan = (ushort)MapVirtualKeyW(vk, 0);
         var inputs = new[]
         {
-            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk } } },
-            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, dwFlags = KEYEVENTF_KEYUP } } }
+            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, wScan = scan } } },
+            new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_KEYUP } } }
         };
         SendInput((uint)inputs.Length, inputs, Marshal.SizeOf<INPUT>());
     }
@@ -137,9 +147,34 @@ public sealed class InputService
     {
         if (!string.IsNullOrEmpty(text))
         {
-            var inputs = new List<INPUT>(text.Length * 2);
+            var inputs = new List<INPUT>(text.Length * 4);
             foreach (char ch in text)
             {
+                if (ch == '\r') continue;
+                if (ch == '\n')
+                {
+                    AddVkPress(inputs, 0x0D, shift: false);
+                    continue;
+                }
+
+                // Prefer real hardware VK + scancode for ASCII digits/letters/standard keys
+                // so Netflix OTP code boxes & React inputs always receive real keyCode/key events!
+                short vkScan = ch <= 127 ? VkKeyScanW(ch) : (short)-1;
+                if (vkScan != -1)
+                {
+                    byte vk = (byte)(vkScan & 0xFF);
+                    byte mods = (byte)((vkScan >> 8) & 0xFF);
+                    bool needShift = (mods & 1) != 0;
+                    bool needCtrlOrAlt = (mods & 6) != 0;
+
+                    if (!needCtrlOrAlt && vk != 0)
+                    {
+                        AddVkPress(inputs, vk, needShift);
+                        continue;
+                    }
+                }
+
+                // Accented Portuguese characters (ã, ç, é, ó) & special symbols via Unicode
                 inputs.Add(new INPUT
                 {
                     type = INPUT_KEYBOARD,
@@ -151,12 +186,33 @@ public sealed class InputService
                     u = new InputUnion { ki = new KEYBDINPUT { wScan = ch, dwFlags = KEYEVENTF_UNICODE | KEYEVENTF_KEYUP } }
                 });
             }
-            SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+
+            if (inputs.Count > 0)
+            {
+                SendInput((uint)inputs.Count, inputs.ToArray(), Marshal.SizeOf<INPUT>());
+            }
         }
 
         if (pressEnter)
         {
             PressVirtualKey(0x0D);
+        }
+    }
+
+    private static void AddVkPress(List<INPUT> list, ushort vk, bool shift)
+    {
+        ushort scan = (ushort)MapVirtualKeyW(vk, 0);
+        ushort shiftScan = (ushort)MapVirtualKeyW(VK_SHIFT, 0);
+
+        if (shift)
+        {
+            list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = VK_SHIFT, wScan = shiftScan } } });
+        }
+        list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, wScan = scan } } });
+        list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = vk, wScan = scan, dwFlags = KEYEVENTF_KEYUP } } });
+        if (shift)
+        {
+            list.Add(new INPUT { type = INPUT_KEYBOARD, u = new InputUnion { ki = new KEYBDINPUT { wVk = VK_SHIFT, wScan = shiftScan, dwFlags = KEYEVENTF_KEYUP } } });
         }
     }
 }

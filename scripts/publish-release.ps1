@@ -36,6 +36,8 @@ Set-Content -Encoding UTF8 $appGradle $gText
 
 # 2. Compilar tudo (UI + Host + APK)
 Write-Host "`n[2/4] Compilando UI, CardroidHost e APK Android..." -ForegroundColor Cyan
+Stop-Process -Name "CardroidHost" -Force -ErrorAction SilentlyContinue
+Start-Sleep -Milliseconds 400
 & "$PSScriptRoot\build-all.ps1"
 
 # 3. Criar pacotes OTA + SHA-256 + latest.json

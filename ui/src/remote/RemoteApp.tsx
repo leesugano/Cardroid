@@ -86,6 +86,8 @@ export const RemoteApp: React.FC = () => {
   const [padMode, setPadMode] = useState<'touchpad' | 'dpad'>('touchpad');
   const [showKeyboard, setShowKeyboard] = useState(false);
   const [kbText, setKbText] = useState('');
+  const [kbLiveMode, setKbLiveMode] = useState(true);
+  const lastLiveKbRef = useRef('');
 
   // Games library state
   const [library, setLibrary] = useState<GamesLibrary>({
@@ -257,12 +259,49 @@ export const RemoteApp: React.FC = () => {
     transport.send('input.key', { key });
   };
 
+  const handleKbInputChange = (nextVal: string) => {
+    if (!kbLiveMode) {
+      setKbText(nextVal);
+      return;
+    }
+    const prevVal = lastLiveKbRef.current;
+    // Compute common prefix so live typing, paste, AND phone backspace all sync cleanly to PC!
+    let common = 0;
+    const minLen = Math.min(prevVal.length, nextVal.length);
+    while (common < minLen && prevVal[common] === nextVal[common]) {
+      common++;
+    }
+    const deletions = prevVal.length - common;
+    const additions = nextVal.slice(common);
+
+    for (let i = 0; i < deletions; i++) {
+      transport.send('input.key', { key: 'backspace' });
+    }
+    if (additions.length > 0) {
+      transport.send('input.text', { text: additions, submit: false });
+    }
+    lastLiveKbRef.current = nextVal;
+    setKbText(nextVal);
+  };
+
   const sendKeyboardText = (submit: boolean) => {
-    if (!kbText && !submit) return;
     transport.haptic('medium');
+    if (kbLiveMode) {
+      if (submit) transport.send('input.key', { key: 'enter' });
+      lastLiveKbRef.current = '';
+      setKbText('');
+      if (submit) setShowKeyboard(false);
+      return;
+    }
+    if (!kbText && !submit) return;
     transport.send('input.text', { text: kbText, submit });
     setKbText('');
     if (submit) setShowKeyboard(false);
+  };
+
+  const tapQuickDigit = (digit: string) => {
+    transport.haptic('light');
+    transport.send('input.text', { text: digit, submit: false });
   };
 
   const openConnSheet = () => {
@@ -1436,45 +1475,115 @@ export const RemoteApp: React.FC = () => {
         </nav>
       </div>
 
-      {/* REMOTE KEYBOARD SHEET (Types live onto CHUWI PC!) */}
+      {/* APPLE SPOTLIGHT REMOTE KEYBOARD SHEET (Anchored at TOP so Android keyboard NEVER covers it!) */}
       {showKeyboard && (
-        <div className="sheet-backdrop" onClick={() => setShowKeyboard(false)}>
-          <div className="sheet-panel apple-glass-strong" onClick={(e) => e.stopPropagation()}>
-            <div className="sheet-handle" />
-            <div className="section-heading" style={{ fontSize: 18 }}>
-              <span>Teclado Remoto para o PC</span>
-              <button className="pill-btn subtle" onClick={() => setShowKeyboard(false)}>
-                Fechar
-              </button>
+        <div
+          className="sheet-backdrop top-sheet"
+          onClick={() => {
+            lastLiveKbRef.current = '';
+            setKbText('');
+            setShowKeyboard(false);
+          }}
+        >
+          <div className="sheet-panel spotlight apple-glass-strong" onClick={(e) => e.stopPropagation()}>
+            <div className="section-heading" style={{ fontSize: 16.5 }}>
+              <span>Teclado Remoto</span>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button
+                  className={`pill-btn pressable ${kbLiveMode ? 'primary' : 'subtle'}`}
+                  style={kbLiveMode ? { background: 'var(--apple-green)', color: '#000' } : undefined}
+                  onClick={() => {
+                    transport.haptic('selection');
+                    lastLiveKbRef.current = '';
+                    setKbText('');
+                    setKbLiveMode((v) => !v);
+                  }}
+                >
+                  {kbLiveMode ? 'Ao Vivo: ON' : 'Modo Bloco'}
+                </button>
+                <button
+                  className="pill-btn subtle pressable"
+                  onClick={() => {
+                    lastLiveKbRef.current = '';
+                    setKbText('');
+                    setShowKeyboard(false);
+                  }}
+                >
+                  Fechar
+                </button>
+              </div>
             </div>
+
             <div className="search-bar apple-glass">
               <input
                 autoFocus
                 type="text"
+                autoComplete="off"
+                autoCorrect="off"
+                spellCheck={false}
                 value={kbText}
-                onChange={(e) => setKbText(e.target.value)}
+                onChange={(e) => handleKbInputChange(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') sendKeyboardText(true);
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    sendKeyboardText(true);
+                  } else if (e.key === 'Backspace' && kbLiveMode && kbText.length === 0) {
+                    sendKey('backspace');
+                  }
                 }}
-                placeholder="Digite busca, e-mail ou texto para o PC..."
+                placeholder={
+                  kbLiveMode
+                    ? 'Digite aqui — aparece na hora no PC...'
+                    : 'Digite o texto completo e toque em Enviar...'
+                }
               />
             </div>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button className="pill-btn subtle pressable" style={{ flex: 1, height: 44 }} onClick={() => sendKey('backspace')}>
-                Apagar
+
+            {/* Quick Numpad for Netflix / Prime / Disney+ login codes & PINs */}
+            <div className="numpad-grid">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9', '0'].map((d) => (
+                <button key={d} className="numpad-key pressable" onClick={() => tapQuickDigit(d)}>
+                  {d}
+                </button>
+              ))}
+              <button className="numpad-key danger pressable" onClick={() => sendKey('backspace')}>
+                ⌫
               </button>
-              <button className="pill-btn subtle pressable" style={{ flex: 1, height: 44 }} onClick={() => sendKey('tab')}>
+              <button className="numpad-key accent pressable" onClick={() => sendKey('enter')}>
+                ↵
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 7 }}>
+              <button
+                className="pill-btn subtle pressable"
+                style={{ flex: 1, height: 38 }}
+                onClick={() => sendKey('tab')}
+              >
                 Tab
               </button>
-              <button className="pill-btn primary pressable" style={{ flex: 1.4, height: 44 }} onClick={() => sendKeyboardText(false)}>
-                Enviar Texto
+              <button
+                className="pill-btn subtle pressable"
+                style={{ flex: 1, height: 38 }}
+                onClick={() => sendKey('space')}
+              >
+                Espaço
               </button>
+              {!kbLiveMode && (
+                <button
+                  className="pill-btn primary pressable"
+                  style={{ flex: 1.3, height: 38 }}
+                  onClick={() => sendKeyboardText(false)}
+                >
+                  Enviar
+                </button>
+              )}
               <button
                 className="pill-btn primary pressable"
-                style={{ flex: 1.4, height: 44, background: 'var(--apple-blue)' }}
+                style={{ flex: 1.4, height: 38, background: 'var(--apple-blue)' }}
                 onClick={() => sendKeyboardText(true)}
               >
-                Enviar + Enter
+                Confirmar (Enter)
               </button>
             </div>
           </div>

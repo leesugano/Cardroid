@@ -11,11 +11,14 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.graphics.Color
+import android.graphics.Rect
 import android.os.BatteryManager
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.view.ViewTreeObserver
 import android.view.WindowManager
+import android.widget.FrameLayout
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
@@ -30,8 +33,11 @@ import org.json.JSONObject
 class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
+    private lateinit var rootContainer: FrameLayout
     @Volatile private var assetLoader: WebViewAssetLoader? = null
     private var kioskLocked = false
+    private var lastImeInset = 0
+    private var layoutListener: ViewTreeObserver.OnGlobalLayoutListener? = null
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -102,7 +108,33 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
-        setContentView(webView)
+        rootContainer = FrameLayout(this).apply {
+            setBackgroundColor(Color.BLACK)
+            addView(
+                webView,
+                FrameLayout.LayoutParams(
+                    FrameLayout.LayoutParams.MATCH_PARENT,
+                    FrameLayout.LayoutParams.MATCH_PARENT
+                )
+            )
+        }
+        setContentView(rootContainer)
+
+        // Resize WebView cleanly above Android soft keyboard even in IMMERSIVE_STICKY fullscreen!
+        layoutListener = ViewTreeObserver.OnGlobalLayoutListener {
+            val rect = Rect()
+            window.decorView.getWindowVisibleDisplayFrame(rect)
+            val totalHeight = window.decorView.rootView.height
+            val keyboardHeight = totalHeight - rect.bottom
+            val inset = if (keyboardHeight > totalHeight * 0.15) keyboardHeight else 0
+            if (inset != lastImeInset) {
+                lastImeInset = inset
+                val lp = webView.layoutParams as FrameLayout.LayoutParams
+                lp.bottomMargin = inset
+                webView.layoutParams = lp
+            }
+        }
+        rootContainer.viewTreeObserver.addOnGlobalLayoutListener(layoutListener)
 
         OtaManager.onUiUpdated = {
             runOnUiThread {
@@ -248,6 +280,9 @@ class MainActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        try {
+            layoutListener?.let { rootContainer.viewTreeObserver.removeOnGlobalLayoutListener(it) }
+        } catch (_: Exception) {}
         try { unregisterReceiver(powerReceiver) } catch (_: Exception) {}
         super.onDestroy()
     }

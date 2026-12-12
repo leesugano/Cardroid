@@ -52,12 +52,11 @@ public partial class MainWindow : Window
         _state.Ota = _ota.State;
         _state.System.HostVersion = OtaUpdateService.CurrentHostVersion;
 
-        // Fullscreen automatically when launched with --kiosk (used on CHUWI CarPC)
+        // Fullscreen automatically when launched with --kiosk (used on CHUWI CarPC 2160x1440)
         var args = Environment.GetCommandLineArgs();
         if (args.Any(a => a.Equals("--kiosk", StringComparison.OrdinalIgnoreCase)))
         {
-            _isFullscreen = true;
-            WindowState = WindowState.Maximized;
+            ApplyFullscreen(true);
         }
 
         _mediaPollTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(1000) };
@@ -211,6 +210,23 @@ public partial class MainWindow : Window
                 toggleCaptions: () => {
                     const btn = document.querySelector('.ytp-subtitles-button, button[aria-label*=""Legenda""], button[aria-label*=""Subtitles""]');
                     if (btn) btn.click();
+                },
+                ensureInputFocus: () => {
+                    const ae = document.activeElement;
+                    if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.isContentEditable)) {
+                        return true;
+                    }
+                    const candidates = Array.from(document.querySelectorAll('input:not([type=""hidden""]):not([type=""checkbox""]):not([type=""radio""]):not([type=""submit""]):not([type=""button""]):not([disabled]), textarea:not([disabled])'));
+                    const visible = candidates.find(el => {
+                        const r = el.getBoundingClientRect();
+                        return r.width > 12 && r.height > 12 && getComputedStyle(el).visibility !== 'hidden';
+                    });
+                    if (visible) {
+                        visible.focus();
+                        if (visible.click) visible.click();
+                        return true;
+                    }
+                    return false;
                 }
             };
         ");
@@ -263,11 +279,12 @@ public partial class MainWindow : Window
                 break;
 
             case "input.key":
+                EnsureHostKeyboardFocus();
                 HandleInputKey(GetString(p, "key"));
                 break;
 
             case "input.text":
-                _input.TypeUnicodeText(GetString(p, "text"), GetBool(p, "submit"));
+                await HandleInputTextAsync(GetString(p, "text"), GetBool(p, "submit"));
                 break;
 
             case "input.mouse":
@@ -515,6 +532,50 @@ public partial class MainWindow : Window
                 else
                     _input.SendNamedKey("c");
                 break;
+        }
+    }
+
+    private void EnsureHostKeyboardFocus()
+    {
+        if (MediaWebView.Visibility == Visibility.Visible)
+        {
+            if (!IsActive) Activate();
+            MediaWebView.Focus();
+        }
+    }
+
+    private async Task HandleInputTextAsync(string text, bool submit)
+    {
+        if (MediaWebView.Visibility == Visibility.Visible && _mediaWebViewReady)
+        {
+            if (!IsActive) Activate();
+            MediaWebView.Focus();
+            try
+            {
+                await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.ensureInputFocus()");
+            }
+            catch { }
+        }
+        _input.TypeUnicodeText(text, submit);
+    }
+
+    private void ApplyFullscreen(bool fullscreen)
+    {
+        _isFullscreen = fullscreen;
+        if (fullscreen)
+        {
+            // True edge-to-edge fullscreen covering the taskbar on CHUWI 14" 2160x1440
+            WindowState = WindowState.Normal;
+            WindowStyle = WindowStyle.None;
+            ResizeMode = ResizeMode.NoResize;
+            WindowState = WindowState.Maximized;
+        }
+        else
+        {
+            WindowState = WindowState.Normal;
+            ResizeMode = ResizeMode.CanResize;
+            Width = 1280;
+            Height = 853; // Exact 3:2 preview ratio matching CHUWI 2160x1440
         }
     }
 
@@ -781,8 +842,7 @@ public partial class MainWindow : Window
     {
         if (e.Key == Key.F11)
         {
-            _isFullscreen = !_isFullscreen;
-            WindowState = _isFullscreen ? WindowState.Maximized : WindowState.Normal;
+            ApplyFullscreen(!_isFullscreen);
         }
         else if (e.Key == Key.Escape && Keyboard.Modifiers == ModifierKeys.Control)
         {
