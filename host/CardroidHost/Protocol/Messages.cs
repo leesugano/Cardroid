@@ -124,9 +124,26 @@ public sealed class OtaState
 public sealed class CardroidState
 {
     public string Mode { get; set; } = "home";
+    public string ActiveChannel { get; set; } = "ytmusic"; // "ytmusic" | "youtube"
     public NowPlayingState NowPlaying { get; set; } = new();
+
+    // Active channel mirror (backwards-compatible)
     public List<QueueItem> Queue { get; set; } = [];
     public int QueueIndex { get; set; } = -1;
+
+    // Completely separate YouTube Music vs YouTube Video queues & live suggestions!
+    public List<QueueItem> MusicQueue { get; set; } = [];
+    public int MusicQueueIndex { get; set; } = -1;
+    public bool MusicQueueEnded { get; set; }
+    public bool MusicAutoplay { get; set; }
+    public List<SearchResultItem> MusicSuggestions { get; set; } = [];
+
+    public List<QueueItem> VideoQueue { get; set; } = [];
+    public int VideoQueueIndex { get; set; } = -1;
+    public bool VideoQueueEnded { get; set; }
+    public bool VideoAutoplay { get; set; }
+    public List<SearchResultItem> VideoSuggestions { get; set; } = [];
+
     public SystemState System { get; set; } = new();
     public ActiveGameState? ActiveGame { get; set; }
     public StreamingState? Streaming { get; set; }

@@ -313,6 +313,10 @@ public partial class MainWindow : Window
                         }
                         return false;
                     },
+                    pause: () => {
+                        const v = pickMedia();
+                        if (v) v.pause();
+                    },
                     playPause: () => {
                         const v = pickMedia();
                         if (!v) return false;
@@ -406,18 +410,31 @@ public partial class MainWindow : Window
                 break;
 
             case "queue.playIndex":
-                await PlayQueueIndexAsync(GetInt(p, "index", 0));
+                await PlayChannelIndexAsync(
+                    NormalizeChannel(GetString(p, "channel", _state.ActiveChannel)),
+                    GetInt(p, "index", 0));
                 break;
 
             case "queue.remove":
-                await HandleQueueRemoveAsync(GetString(p, "id"));
+                await HandleQueueRemoveAsync(
+                    NormalizeChannel(GetString(p, "channel", _state.ActiveChannel)),
+                    GetString(p, "id"));
                 break;
 
             case "queue.clear":
-                _state.Queue.Clear();
-                _state.QueueIndex = -1;
-                ShowToast("Fila limpa");
-                await BroadcastStateAsync();
+                await HandleQueueClearAsync(NormalizeChannel(GetString(p, "channel", _state.ActiveChannel)));
+                break;
+
+            case "queue.setAutoplay":
+                await HandleSetAutoplayAsync(
+                    NormalizeChannel(GetString(p, "channel", _state.ActiveChannel)),
+                    GetBool(p, "enabled", false));
+                break;
+
+            case "suggestions.refresh":
+                _ = RefreshSuggestionsForChannelAsync(
+                    NormalizeChannel(GetString(p, "channel", _state.ActiveChannel)),
+                    GetString(p, "videoId"));
                 break;
 
             case "media.command":
@@ -512,8 +529,43 @@ public partial class MainWindow : Window
 
         if (target == "ytmusic")
         {
+            if (_state.Mode == "game_running") _emulators.QuitActiveGame();
+            _state.ActiveChannel = "ytmusic";
             _state.Mode = "ytmusic";
-            ShowTvShell(); // Apple Music Karaoke stage on top while MediaWebView plays audio underneath!
+            SyncLegacyQueueMirror();
+            ShowTvShell(); // Apple Music Karaoke stage on top while MediaWebView plays audio off-canvas!
+            await BroadcastStateAsync();
+            return;
+        }
+
+        if (target == "youtube")
+        {
+            if (_state.Mode == "game_running") _emulators.QuitActiveGame();
+            _state.ActiveChannel = "youtube";
+            SyncLegacyQueueMirror();
+            // If video queue already ended and we have suggestions, show the Apple TV End-Screen suggestions!
+            if (_state.VideoQueueEnded && _state.VideoSuggestions.Count > 0)
+            {
+                _state.Mode = "youtube_suggestions";
+                ShowTvShell();
+                await BroadcastStateAsync();
+                return;
+            }
+            // If a video is currently active in the video queue, return directly to it without reloading!
+            if (_state.VideoQueueIndex >= 0 && _state.VideoQueueIndex < _state.VideoQueue.Count &&
+                _activeMediaVideoId == _state.VideoQueue[_state.VideoQueueIndex].VideoId)
+            {
+                _state.Mode = "youtube";
+                MediaWebView.Visibility = Visibility.Visible;
+                MediaWebView.Margin = new Thickness(0);
+                TvWebView.Visibility = Visibility.Collapsed;
+                await BroadcastStateAsync();
+                return;
+            }
+            _state.Mode = "youtube";
+            _state.Streaming = new StreamingState { Service = "youtube", Url = ServiceUrls["youtube"], IsFullscreen = true };
+            ShowMediaLayer(ServiceUrls["youtube"]);
+            ShowToast("Abrindo YouTube Vídeos");
             await BroadcastStateAsync();
             return;
         }
@@ -529,10 +581,31 @@ public partial class MainWindow : Window
         }
     }
 
+    private static string NormalizeChannel(string? ch) =>
+        string.Equals(ch, "youtube", StringComparison.OrdinalIgnoreCase) ? "youtube" : "ytmusic";
+
+    private List<QueueItem> GetChannelQueue(string ch) =>
+        ch == "youtube" ? _state.VideoQueue : _state.MusicQueue;
+
+    private int GetChannelIndex(string ch) =>
+        ch == "youtube" ? _state.VideoQueueIndex : _state.MusicQueueIndex;
+
+    private void SetChannelIndex(string ch, int idx)
+    {
+        if (ch == "youtube") _state.VideoQueueIndex = idx;
+        else _state.MusicQueueIndex = idx;
+    }
+
+    private void SyncLegacyQueueMirror()
+    {
+        _state.Queue = GetChannelQueue(_state.ActiveChannel);
+        _state.QueueIndex = GetChannelIndex(_state.ActiveChannel);
+    }
+
     private async Task HandleYouTubeSearchAsync(JsonElement? p)
     {
         var reqId = GetString(p, "requestId");
-        var source = GetString(p, "source", "ytmusic");
+        var source = NormalizeChannel(GetString(p, "source", "ytmusic"));
         var query = GetString(p, "query");
         var items = await _youtube.SearchAsync(query, source);
         await _hub.BroadcastAsync("search.results", new { requestId = reqId, source, query, items });
@@ -544,59 +617,101 @@ public partial class MainWindow : Window
         var item = ProtocolJson.Deserialize<QueueItem>(itemEl.GetRawText());
         if (item == null || string.IsNullOrWhiteSpace(item.VideoId)) return;
 
+        // Strictly isolate YouTube Music queue vs YouTube Video queue!
+        var explicitChannel = GetString(p, "channel");
+        var channel = NormalizeChannel(string.IsNullOrWhiteSpace(explicitChannel) ? item.Source : explicitChannel);
+        item.Source = channel;
         item.Id = Guid.NewGuid().ToString("N")[..10];
         if (string.IsNullOrWhiteSpace(item.ThumbKey))
             item.ThumbKey = YouTubeService.MakeThumbKey(item.VideoId);
         if (!string.IsNullOrWhiteSpace(item.ThumbUrl))
             _youtube.RegisterThumbUrl(item.ThumbKey, item.ThumbUrl);
 
+        var q = GetChannelQueue(channel);
+        int curIdx = GetChannelIndex(channel);
         bool playNow = GetBool(p, "playNow");
-        bool shouldAutoStart = playNow || _state.Queue.Count == 0 || _state.QueueIndex < 0;
+        bool queueWasEnded = channel == "youtube" ? _state.VideoQueueEnded : _state.MusicQueueEnded;
+        bool shouldAutoStart = playNow || q.Count == 0 || curIdx < 0 || queueWasEnded;
 
-        if (playNow && _state.QueueIndex >= 0 && _state.QueueIndex < _state.Queue.Count)
+        if (playNow && curIdx >= 0 && curIdx < q.Count)
         {
-            _state.Queue.Insert(_state.QueueIndex + 1, item);
-            await PlayQueueIndexAsync(_state.QueueIndex + 1);
+            q.Insert(curIdx + 1, item);
+            await PlayChannelIndexAsync(channel, curIdx + 1);
         }
         else
         {
-            _state.Queue.Add(item);
+            q.Add(item);
             if (shouldAutoStart)
             {
-                await PlayQueueIndexAsync(_state.Queue.Count - 1);
+                await PlayChannelIndexAsync(channel, q.Count - 1);
             }
             else
             {
-                ShowToast($"Adicionado à fila: {item.Title}");
+                if (channel == "youtube") _state.VideoQueueEnded = false;
+                else _state.MusicQueueEnded = false;
+                SyncLegacyQueueMirror();
+                ShowToast(channel == "youtube"
+                    ? $"Vídeo na fila ({q.Count}): {item.Title}"
+                    : $"Música na fila ({q.Count}): {item.Title}");
                 await BroadcastStateAsync();
             }
         }
     }
 
-    private async Task HandleQueueRemoveAsync(string id)
+    private async Task HandleQueueRemoveAsync(string channel, string id)
     {
-        var idx = _state.Queue.FindIndex(q => q.Id == id);
+        var q = GetChannelQueue(channel);
+        var idx = q.FindIndex(x => x.Id == id);
         if (idx < 0) return;
-        _state.Queue.RemoveAt(idx);
-        if (idx < _state.QueueIndex) _state.QueueIndex--;
-        else if (idx == _state.QueueIndex && _state.QueueIndex >= _state.Queue.Count)
-            _state.QueueIndex = _state.Queue.Count - 1;
+        q.RemoveAt(idx);
+        int cur = GetChannelIndex(channel);
+        if (idx < cur) SetChannelIndex(channel, cur - 1);
+        else if (idx == cur && cur >= q.Count) SetChannelIndex(channel, q.Count - 1);
+        SyncLegacyQueueMirror();
         await BroadcastStateAsync();
     }
 
-    private async Task PlayQueueIndexAsync(int index)
+    private async Task HandleQueueClearAsync(string channel)
     {
-        if (index < 0 || index >= _state.Queue.Count) return;
+        GetChannelQueue(channel).Clear();
+        SetChannelIndex(channel, -1);
+        if (channel == "youtube") _state.VideoQueueEnded = false;
+        else _state.MusicQueueEnded = false;
+        SyncLegacyQueueMirror();
+        ShowToast(channel == "youtube" ? "Fila de vídeos limpa" : "Fila de músicas limpa");
+        await BroadcastStateAsync();
+    }
+
+    private async Task HandleSetAutoplayAsync(string channel, bool enabled)
+    {
+        if (channel == "youtube") _state.VideoAutoplay = enabled;
+        else _state.MusicAutoplay = enabled;
+        ShowToast(enabled
+            ? (channel == "youtube" ? "Autoplay de vídeos ativado" : "Autoplay de músicas ativado")
+            : "Autoplay desativado");
+        await BroadcastStateAsync();
+    }
+
+    private async Task PlayChannelIndexAsync(string channel, int index)
+    {
+        var q = GetChannelQueue(channel);
+        if (index < 0 || index >= q.Count) return;
+
         _lastTrackAdvanceUtc = DateTime.UtcNow;
-        _state.QueueIndex = index;
-        var item = _state.Queue[index];
+        _state.ActiveChannel = channel;
+        SetChannelIndex(channel, index);
+        if (channel == "youtube") _state.VideoQueueEnded = false;
+        else _state.MusicQueueEnded = false;
+        SyncLegacyQueueMirror();
+
+        var item = q[index];
         _activeMediaVideoId = item.VideoId;
 
         _state.NowPlaying = new NowPlayingState
         {
             Title = item.Title,
             Artist = item.Artist,
-            Source = item.Source,
+            Source = channel,
             VideoId = item.VideoId,
             IsPlaying = true,
             ThumbKey = item.ThumbKey,
@@ -605,11 +720,9 @@ public partial class MainWindow : Window
             DurationSec = 0
         };
 
-        // Always play queue items via youtube.com/watch?v=... — supports 100% of BOTH YouTube Music
-        // songs AND karaoke/live/YouTube videos (whereas music.youtube.com blocks non-music videos!)
         var url = $"https://www.youtube.com/watch?v={Uri.EscapeDataString(item.VideoId)}&autoplay=1";
 
-        if (item.Source == "youtube")
+        if (channel == "youtube")
         {
             _state.Mode = "youtube";
             ShowMediaLayer(url);
@@ -617,13 +730,15 @@ public partial class MainWindow : Window
         else
         {
             _state.Mode = "ytmusic";
-            // MediaWebView stays Visible underneath TvWebView so audio + JS bridge run unthrottled!
             if (_mediaWebViewReady) MediaWebView.CoreWebView2.Navigate(url);
             ShowTvShell();
         }
 
-        ShowToast($"Tocando ({index + 1}/{_state.Queue.Count}): {item.Title}");
+        ShowToast($"Tocando ({index + 1}/{q.Count}): {item.Title}");
         await BroadcastStateAsync();
+
+        // Fetch fresh personalized Up-Next suggestions for this channel in the background!
+        _ = RefreshSuggestionsForChannelAsync(channel, item.VideoId);
 
         // Ensure playback starts cleanly (and expand to Cinema Fullscreen when in YouTube video mode!)
         _ = Task.Run(async () =>
@@ -636,7 +751,7 @@ public partial class MainWindow : Window
                     try
                     {
                         await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.ensurePlaying()");
-                        if (item.Source == "youtube")
+                        if (channel == "youtube")
                         {
                             await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.setCinemaFullscreen(true)");
                         }
@@ -647,20 +762,115 @@ public partial class MainWindow : Window
         });
     }
 
+    private async Task RefreshSuggestionsForChannelAsync(string channel, string? seedVideoId)
+    {
+        var q = GetChannelQueue(channel);
+        if (string.IsNullOrWhiteSpace(seedVideoId))
+        {
+            int idx = GetChannelIndex(channel);
+            if (idx >= 0 && idx < q.Count) seedVideoId = q[idx].VideoId;
+            else if (q.Count > 0) seedVideoId = q[^1].VideoId;
+            else if (!string.IsNullOrWhiteSpace(_state.NowPlaying.VideoId)) seedVideoId = _state.NowPlaying.VideoId;
+        }
+        if (string.IsNullOrWhiteSpace(seedVideoId)) return;
+
+        var exclude = new HashSet<string>(q.Select(x => x.VideoId), StringComparer.OrdinalIgnoreCase);
+        var suggestions = await _youtube.GetSuggestionsAsync(seedVideoId, channel, exclude);
+        if (suggestions.Count == 0) return;
+
+        await Dispatcher.InvokeAsync(async () =>
+        {
+            if (channel == "youtube") _state.VideoSuggestions = suggestions;
+            else _state.MusicSuggestions = suggestions;
+            await BroadcastStateAsync();
+        });
+    }
+
     private async Task HandleTrackEndedAsync()
     {
-        // Guard against double-advance within 3 seconds of switching tracks
+        // Guard against double-advance within 3.5 seconds of switching tracks
         if ((DateTime.UtcNow - _lastTrackAdvanceUtc).TotalSeconds < 3.5) return;
         if (_state.Mode is not ("ytmusic" or "youtube")) return;
-        if (_state.QueueIndex >= 0 && _state.QueueIndex + 1 < _state.Queue.Count)
+
+        var channel = _state.ActiveChannel;
+        var q = GetChannelQueue(channel);
+        int idx = GetChannelIndex(channel);
+
+        // 1. Advance to next item in THIS channel's queue if available
+        if (idx >= 0 && idx + 1 < q.Count)
         {
-            await PlayQueueIndexAsync(_state.QueueIndex + 1);
+            await PlayChannelIndexAsync(channel, idx + 1);
+            return;
         }
+
+        // 2. End of queue reached!
+        _lastTrackAdvanceUtc = DateTime.UtcNow;
+        var suggestions = channel == "youtube" ? _state.VideoSuggestions : _state.MusicSuggestions;
+        bool autoplayOn = channel == "youtube" ? _state.VideoAutoplay : _state.MusicAutoplay;
+
+        // If Autoplay (∞) is ON and we have a suggestion, auto-queue & play it seamlessly!
+        if (autoplayOn && suggestions.Count > 0)
+        {
+            var nextSug = suggestions[0];
+            suggestions.RemoveAt(0);
+            var nextItem = new QueueItem
+            {
+                Id = Guid.NewGuid().ToString("N")[..10],
+                VideoId = nextSug.VideoId,
+                Title = nextSug.Title,
+                Artist = nextSug.Artist,
+                Duration = nextSug.Duration,
+                Source = channel,
+                ThumbKey = nextSug.ThumbKey,
+                ThumbUrl = nextSug.ThumbUrl
+            };
+            q.Add(nextItem);
+            await PlayChannelIndexAsync(channel, q.Count - 1);
+            return;
+        }
+
+        // Otherwise stop YouTube's own hidden player and showcase Up-Next Suggestions on BOTH screens!
+        if (_mediaWebViewReady)
+        {
+            try
+            {
+                await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.pause()");
+                await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.setCinemaFullscreen(false)");
+            }
+            catch { }
+        }
+
+        _state.NowPlaying.IsPlaying = false;
+        if (channel == "youtube")
+        {
+            _state.VideoQueueEnded = true;
+            _state.Mode = "youtube_suggestions";
+            ShowTvShell();
+            ShowToast("Fim da fila — escolha o próximo vídeo sugerido!");
+        }
+        else
+        {
+            _state.MusicQueueEnded = true;
+            _state.Mode = "ytmusic";
+            ShowTvShell();
+            ShowToast("Fim da fila — veja as músicas sugeridas!");
+        }
+
+        if (suggestions.Count == 0 && !string.IsNullOrWhiteSpace(_activeMediaVideoId))
+        {
+            _ = RefreshSuggestionsForChannelAsync(channel, _activeMediaVideoId);
+        }
+
+        await BroadcastStateAsync();
     }
 
     private async Task HandleMediaCommandAsync(JsonElement? p)
     {
         var action = GetString(p, "action");
+        var channel = _state.ActiveChannel;
+        var q = GetChannelQueue(channel);
+        int idx = GetChannelIndex(channel);
+
         switch (action)
         {
             case "playPause":
@@ -673,33 +883,55 @@ public partial class MainWindow : Window
                 break;
 
             case "next":
-                if (_state.Queue.Count > 0 && _state.QueueIndex + 1 < _state.Queue.Count)
+                if (q.Count > 0 && idx + 1 < q.Count)
                 {
-                    await PlayQueueIndexAsync(_state.QueueIndex + 1);
-                }
-                else if (_mediaWebViewReady)
-                {
-                    var clicked = await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.next()");
-                    if (clicked != "true") _input.SendNamedKey("nexttrack");
-                    ShowToast("Próxima faixa");
-                    await BroadcastStateAsync();
+                    await PlayChannelIndexAsync(channel, idx + 1);
                 }
                 else
                 {
-                    _input.SendNamedKey("nexttrack");
+                    var sugs = channel == "youtube" ? _state.VideoSuggestions : _state.MusicSuggestions;
+                    if (sugs.Count > 0)
+                    {
+                        // Even at the end of queue, pressing Next plays the #1 related suggestion!
+                        var pick = sugs[0];
+                        sugs.RemoveAt(0);
+                        q.Add(new QueueItem
+                        {
+                            Id = Guid.NewGuid().ToString("N")[..10],
+                            VideoId = pick.VideoId,
+                            Title = pick.Title,
+                            Artist = pick.Artist,
+                            Duration = pick.Duration,
+                            Source = channel,
+                            ThumbKey = pick.ThumbKey,
+                            ThumbUrl = pick.ThumbUrl
+                        });
+                        await PlayChannelIndexAsync(channel, q.Count - 1);
+                    }
+                    else if (_mediaWebViewReady)
+                    {
+                        var clicked = await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.next()");
+                        if (clicked != "true") _input.SendNamedKey("nexttrack");
+                        ShowToast("Próxima faixa");
+                        await BroadcastStateAsync();
+                    }
+                    else
+                    {
+                        _input.SendNamedKey("nexttrack");
+                    }
                 }
                 break;
 
             case "prev":
-                if (_state.Queue.Count > 0 && _state.NowPlaying.PositionSec > 4.5 && _mediaWebViewReady)
+                if (q.Count > 0 && _state.NowPlaying.PositionSec > 4.5 && _mediaWebViewReady)
                 {
                     await MediaWebView.CoreWebView2.ExecuteScriptAsync("window.__cardroidMedia?.seekTo(0)");
                     ShowToast("Reiniciando faixa");
                     await BroadcastStateAsync();
                 }
-                else if (_state.Queue.Count > 0 && _state.QueueIndex > 0)
+                else if (q.Count > 0 && idx > 0)
                 {
-                    await PlayQueueIndexAsync(_state.QueueIndex - 1);
+                    await PlayChannelIndexAsync(channel, idx - 1);
                 }
                 else if (_mediaWebViewReady)
                 {
@@ -1024,12 +1256,11 @@ public partial class MainWindow : Window
             _state.NowPlaying.PositionSec = cur;
             _state.NowPlaying.DurationSec = dur;
 
-            // Karaoke auto-advance when track ends (with 3.5s grace period so old video never double-skips!)
+            // Karaoke / Video end-of-track handler (advances queue OR shows suggestions / autoplay!)
             if (ended && (DateTime.UtcNow - _lastTrackAdvanceUtc).TotalSeconds >= 3.5 &&
-                (_state.Mode == "ytmusic" || _state.Mode == "youtube") &&
-                _state.QueueIndex >= 0 && _state.QueueIndex + 1 < _state.Queue.Count)
+                (_state.Mode == "ytmusic" || _state.Mode == "youtube"))
             {
-                await PlayQueueIndexAsync(_state.QueueIndex + 1);
+                await HandleTrackEndedAsync();
                 return;
             }
 

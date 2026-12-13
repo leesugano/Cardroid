@@ -2,6 +2,7 @@ export type AppMode =
   | 'home'
   | 'ytmusic'
   | 'youtube'
+  | 'youtube_suggestions'
   | 'netflix'
   | 'prime'
   | 'disney'
@@ -108,9 +109,20 @@ export interface OtaState {
 
 export interface CardroidState {
   mode: AppMode;
+  activeChannel: 'ytmusic' | 'youtube';
   nowPlaying: NowPlayingState;
   queue: QueueItem[];
   queueIndex: number;
+  musicQueue: QueueItem[];
+  musicQueueIndex: number;
+  musicQueueEnded: boolean;
+  musicAutoplay: boolean;
+  musicSuggestions: SearchResultItem[];
+  videoQueue: QueueItem[];
+  videoQueueIndex: number;
+  videoQueueEnded: boolean;
+  videoAutoplay: boolean;
+  videoSuggestions: SearchResultItem[];
   system: SystemState;
   activeGame: ActiveGameState | null;
   streaming: StreamingState | null;
@@ -176,6 +188,7 @@ export interface ConnectionStatus {
 
 export const INITIAL_STATE: CardroidState = {
   mode: 'home',
+  activeChannel: 'ytmusic',
   nowPlaying: {
     title: '',
     artist: '',
@@ -189,6 +202,16 @@ export const INITIAL_STATE: CardroidState = {
   },
   queue: [],
   queueIndex: -1,
+  musicQueue: [],
+  musicQueueIndex: -1,
+  musicQueueEnded: false,
+  musicAutoplay: false,
+  musicSuggestions: [],
+  videoQueue: [],
+  videoQueueIndex: -1,
+  videoQueueEnded: false,
+  videoAutoplay: false,
+  videoSuggestions: [],
   system: {
     volume: 55,
     muted: false,

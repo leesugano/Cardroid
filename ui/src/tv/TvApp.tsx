@@ -130,15 +130,21 @@ export const TvApp: React.FC = () => {
     document.documentElement.setAttribute('data-theme', state.system.theme || 'dark');
   }, [state.system.theme]);
 
-  // Request current track artwork if needed
+  // Request current track, queue & suggestion artwork if needed
   useEffect(() => {
     if (state.nowPlaying.thumbKey) {
       transport.requestThumb(state.nowPlaying.thumbKey);
     }
-    state.queue.slice(0, 8).forEach((q) => {
+    (state.musicQueue || []).slice(0, 8).forEach((q) => {
       if (q.thumbKey) transport.requestThumb(q.thumbKey, q.thumbUrl);
     });
-  }, [state.nowPlaying.thumbKey, state.queue]);
+    (state.musicSuggestions || []).slice(0, 8).forEach((s) => {
+      if (s.thumbKey) transport.requestThumb(s.thumbKey, s.thumbUrl);
+    });
+    (state.videoSuggestions || []).slice(0, 12).forEach((s) => {
+      if (s.thumbKey) transport.requestThumb(s.thumbKey, s.thumbUrl);
+    });
+  }, [state.nowPlaying.thumbKey, state.musicQueue, state.musicSuggestions, state.videoSuggestions]);
 
   const currentArt = useMemo(() => {
     void thumbTick;
@@ -380,7 +386,11 @@ export const TvApp: React.FC = () => {
               <div className="tv-now-stage apple-glass">
                 <div className="tv-hero-eyebrow" style={{ alignSelf: 'flex-start' }}>
                   <IconMusic size={16} />
-                  <span>YouTube Music · Modo Karaokê</span>
+                  <span>
+                    {state.musicQueueEnded
+                      ? 'YouTube Music · Fim da Fila — Escolha uma Sugestão'
+                      : 'YouTube Music · Modo Karaokê'}
+                  </span>
                 </div>
 
                 <div className={`tv-album-art-lg ${state.nowPlaying.isPlaying ? '' : 'paused'}`}>
@@ -389,10 +399,14 @@ export const TvApp: React.FC = () => {
 
                 <div className="tv-track-meta">
                   <h1 className="tv-track-title">
-                    {state.nowPlaying.title || 'Escolha uma música no MI 8 Lite'}
+                    {state.nowPlaying.source === 'ytmusic' && state.nowPlaying.title
+                      ? state.nowPlaying.title
+                      : 'Escolha uma música no MI 8 Lite'}
                   </h1>
                   <p className="tv-track-artist">
-                    {state.nowPlaying.artist || 'Busque e adicione faixas na fila de karaokê'}
+                    {state.nowPlaying.source === 'ytmusic' && state.nowPlaying.artist
+                      ? state.nowPlaying.artist
+                      : 'Fila dedicada apenas para músicas e karaokê'}
                   </p>
                   <div className="tv-progress-wrap">
                     <div className="tv-progress-track">
@@ -408,24 +422,42 @@ export const TvApp: React.FC = () => {
 
               <div className="tv-queue-panel apple-glass">
                 <div className="tv-queue-header">
-                  <h2>A Seguir</h2>
-                  <span className="tv-brand-sub tabular">{state.queue.length} na fila</span>
+                  <h2>{state.musicQueueEnded ? 'Sugestões a Seguir' : 'Fila de Músicas'}</h2>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <button
+                      className={`tv-console-pill pressable ${state.musicAutoplay ? 'active' : ''}`}
+                      style={{ padding: '6px 14px', fontSize: 13 }}
+                      onClick={() =>
+                        transport.send('queue.setAutoplay', {
+                          channel: 'ytmusic',
+                          enabled: !state.musicAutoplay,
+                        })
+                      }
+                    >
+                      ∞ Autoplay {state.musicAutoplay ? 'ON' : 'OFF'}
+                    </button>
+                    <span className="tv-brand-sub tabular">{(state.musicQueue || []).length} na fila</span>
+                  </div>
                 </div>
+
                 <div className="tv-queue-list scroll-y">
-                  {state.queue.length === 0 ? (
+                  {!state.musicQueueEnded && (state.musicQueue || []).length === 0 && (state.musicSuggestions || []).length === 0 && (
                     <div style={{ color: 'var(--label-secondary)', margin: 'auto', textAlign: 'center', fontSize: 18 }}>
-                      A fila está vazia.<br />
+                      A fila de músicas está vazia.<br />
                       Busque músicas no MI 8 Lite e toque em <strong>+ Fila</strong>.
                     </div>
-                  ) : (
-                    state.queue.map((item, idx) => {
+                  )}
+
+                  {!state.musicQueueEnded &&
+                    (state.musicQueue || []).map((item, idx) => {
+                      void thumbTick;
                       const thumb = transport.getCachedThumb(item.thumbKey) || item.thumbUrl;
-                      const isCurrent = idx === state.queueIndex;
+                      const isCurrent = idx === state.musicQueueIndex;
                       return (
                         <div
                           key={item.id}
                           className={`tv-queue-item pressable ${isCurrent ? 'current' : ''}`}
-                          onClick={() => transport.send('queue.playIndex', { index: idx })}
+                          onClick={() => transport.send('queue.playIndex', { channel: 'ytmusic', index: idx })}
                         >
                           <div className="tv-queue-idx tabular">
                             {isCurrent ? (
@@ -450,9 +482,109 @@ export const TvApp: React.FC = () => {
                           <span className="tv-brand-sub tabular">{item.duration}</span>
                         </div>
                       );
-                    })
+                    })}
+
+                  {(state.musicSuggestions || []).length > 0 && (
+                    <>
+                      <div className="tv-sugg-divider">
+                        <span>{state.musicQueueEnded ? 'Fim da fila · Próximas Sugestões' : 'Sugestões Relacionadas'}</span>
+                        <span>Toque para tocar</span>
+                      </div>
+                      {(state.musicSuggestions || []).slice(0, 8).map((sug) => {
+                        void thumbTick;
+                        const thumb = transport.getCachedThumb(sug.thumbKey) || sug.thumbUrl;
+                        return (
+                          <div
+                            key={sug.videoId}
+                            className="tv-queue-item pressable"
+                            onClick={() =>
+                              transport.send('queue.add', {
+                                channel: 'ytmusic',
+                                item: { ...sug, source: 'ytmusic' },
+                                playNow: true,
+                              })
+                            }
+                          >
+                            {thumb ? (
+                              <img className="tv-queue-thumb" src={thumb} alt="" />
+                            ) : (
+                              <div className="tv-queue-thumb" />
+                            )}
+                            <div className="tv-queue-info">
+                              <div className="tv-queue-title">{sug.title}</div>
+                              <div className="tv-queue-sub">{sug.artist}</div>
+                            </div>
+                            <span className="tv-brand-sub tabular">{sug.duration}</span>
+                          </div>
+                        );
+                      })}
+                    </>
                   )}
                 </div>
+              </div>
+            </section>
+          )}
+
+          {state.mode === 'youtube_suggestions' && (
+            <section className="tv-games-view">
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 16 }}>
+                <div>
+                  <div className="tv-hero-eyebrow" style={{ color: 'var(--apple-red)' }}>
+                    <IconPlay size={14} />
+                    <span>YouTube Vídeos · Fim da Fila</span>
+                  </div>
+                  <h1 className="tv-track-title" style={{ marginTop: 4 }}>
+                    Próximos Vídeos Sugeridos
+                  </h1>
+                </div>
+                <div style={{ display: 'flex', gap: 10 }}>
+                  <button
+                    className={`tv-console-pill pressable ${state.videoAutoplay ? 'active' : ''}`}
+                    onClick={() =>
+                      transport.send('queue.setAutoplay', {
+                        channel: 'youtube',
+                        enabled: !state.videoAutoplay,
+                      })
+                    }
+                  >
+                    ∞ Autoplay {state.videoAutoplay ? 'ON' : 'OFF'}
+                  </button>
+                  <button
+                    className="tv-console-pill pressable"
+                    onClick={() => transport.send('app.launch', { target: 'home' })}
+                  >
+                    Início
+                  </button>
+                </div>
+              </div>
+
+              <div className="tv-video-sugg-grid scroll-y">
+                {(state.videoSuggestions || []).map((sug) => {
+                  void thumbTick;
+                  const thumb = transport.getCachedThumb(sug.thumbKey) || sug.thumbUrl;
+                  return (
+                    <button
+                      key={sug.videoId}
+                      className="tv-video-sugg-card pressable"
+                      onClick={() =>
+                        transport.send('queue.add', {
+                          channel: 'youtube',
+                          item: { ...sug, source: 'youtube' },
+                          playNow: true,
+                        })
+                      }
+                    >
+                      <div className="tv-video-sugg-thumb">
+                        {thumb && <img src={thumb} alt={sug.title} />}
+                        {sug.duration && <span className="tv-video-sugg-dur tabular">{sug.duration}</span>}
+                      </div>
+                      <div className="tv-game-meta">
+                        <div className="tv-game-title">{sug.title}</div>
+                        <div className="tv-queue-sub" style={{ marginTop: 4 }}>{sug.artist}</div>
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </section>
           )}

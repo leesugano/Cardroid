@@ -49,14 +49,25 @@ const HOME_APPS = [
   { id: 'games', name: 'Arcade', sub: 'Emuladores BT', grad: 'var(--grad-games)' },
 ] as const;
 
-const QUICK_CHIPS = [
+const MUSIC_CHIPS = [
   'Karaokê',
   'Sertanejo',
   'MPB',
   'Pagode',
   'Rock Clássico',
+  'Gospel',
   'Lo-Fi Roadtrip',
   'Eletrônica',
+];
+
+const VIDEO_CHIPS = [
+  'Clipes Oficiais',
+  'Podcasts',
+  'Carros',
+  'Comédia',
+  'Shows ao Vivo',
+  'Games',
+  'Documentários',
 ];
 
 function fmtTime(sec: number): string {
@@ -76,11 +87,19 @@ export const RemoteApp: React.FC = () => {
     detail: 'Conectando...',
   });
 
-  // Music / Karaoke state
-  const [musicSubTab, setMusicSubTab] = useState<'ytmusic' | 'youtube' | 'queue'>('ytmusic');
-  const [query, setQuery] = useState('');
-  const [searching, setSearching] = useState(false);
-  const [results, setResults] = useState<SearchResultItem[]>([]);
+  // Completely separated YouTube Music vs YouTube Video states (never mix queues or searches!)
+  const [mediaChannel, setMediaChannel] = useState<'ytmusic' | 'youtube'>('ytmusic');
+  const [musicView, setMusicView] = useState<'search' | 'queue'>('search');
+  const [videoView, setVideoView] = useState<'search' | 'queue'>('search');
+
+  const [musicQuery, setMusicQuery] = useState('');
+  const [musicSearching, setMusicSearching] = useState(false);
+  const [musicResults, setMusicResults] = useState<SearchResultItem[]>([]);
+
+  const [videoQuery, setVideoQuery] = useState('');
+  const [videoSearching, setVideoSearching] = useState(false);
+  const [videoResults, setVideoResults] = useState<SearchResultItem[]>([]);
+
   const [addedIds, setAddedIds] = useState<Record<string, boolean>>({});
   const [localToast, setLocalToast] = useState<string | null>(null);
 
@@ -137,11 +156,27 @@ export const RemoteApp: React.FC = () => {
         setState(next);
         if (next.mode === 'game_running') {
           setTab('games');
+        } else if (next.mode === 'youtube_suggestions') {
+          setMediaChannel('youtube');
+          setVideoView('queue');
         }
+        // Lazily cache suggestion thumbnails when suggestions arrive
+        (next.musicSuggestions || []).slice(0, 8).forEach((s) => {
+          if (s.thumbKey) transport.requestThumb(s.thumbKey, s.thumbUrl);
+        });
+        (next.videoSuggestions || []).slice(0, 8).forEach((s) => {
+          if (s.thumbKey) transport.requestThumb(s.thumbKey, s.thumbUrl);
+        });
       } else if (msg.type === 'search.results' && msg.payload) {
-        setSearching(false);
+        const src = msg.payload.source === 'youtube' ? 'youtube' : 'ytmusic';
         const items = (msg.payload.items || []) as SearchResultItem[];
-        setResults(items);
+        if (src === 'youtube') {
+          setVideoSearching(false);
+          setVideoResults(items);
+        } else {
+          setMusicSearching(false);
+          setMusicResults(items);
+        }
         // Request thumbnails lazily (cached on phone disk!)
         items.slice(0, 10).forEach((it) => {
           if (it.thumbKey) transport.requestThumb(it.thumbKey, it.thumbUrl);
@@ -195,10 +230,10 @@ export const RemoteApp: React.FC = () => {
     transport.haptic('medium');
     transport.send('app.launch', { target: id });
     if (id === 'ytmusic') {
-      setMusicSubTab('ytmusic');
+      setMediaChannel('ytmusic');
       setTab('music');
     } else if (id === 'youtube') {
-      setMusicSubTab('youtube');
+      setMediaChannel('youtube');
       setTab('music');
     } else if (id === 'netflix' || id === 'prime' || id === 'disney') {
       setTab('remote');
@@ -208,16 +243,22 @@ export const RemoteApp: React.FC = () => {
     }
   };
 
-  const runSearch = (overrideQuery?: string, overrideSource?: 'ytmusic' | 'youtube') => {
-    const q = (overrideQuery ?? query).trim();
+  const runSearch = (overrideQuery?: string, channelOverride?: 'ytmusic' | 'youtube') => {
+    const ch = channelOverride ?? mediaChannel;
+    const rawQ = overrideQuery ?? (ch === 'youtube' ? videoQuery : musicQuery);
+    const q = rawQ.trim();
     if (!q) return;
-    const src = overrideSource ?? (musicSubTab === 'youtube' ? 'youtube' : 'ytmusic');
-    setQuery(q);
-    setSearching(true);
+    if (ch === 'youtube') {
+      setVideoQuery(q);
+      setVideoSearching(true);
+    } else {
+      setMusicQuery(q);
+      setMusicSearching(true);
+    }
     transport.haptic('light');
     transport.send('youtube.search', {
       requestId: String(Date.now()),
-      source: src,
+      source: ch,
       query: q,
     });
   };
@@ -521,283 +562,419 @@ export const RemoteApp: React.FC = () => {
             </>
           )}
 
-          {/* ================= TAB 2: MÚSICA & KARAOKÊ ================= */}
-          {tab === 'music' && (
-            <>
-              <div className="segmented">
-                <button
-                  className={musicSubTab === 'ytmusic' ? 'active' : ''}
-                  onClick={() => {
-                    transport.haptic('selection');
-                    setMusicSubTab('ytmusic');
-                  }}
-                >
-                  YT Music
-                </button>
-                <button
-                  className={musicSubTab === 'youtube' ? 'active' : ''}
-                  onClick={() => {
-                    transport.haptic('selection');
-                    setMusicSubTab('youtube');
-                  }}
-                >
-                  YouTube
-                </button>
-                <button
-                  className={musicSubTab === 'queue' ? 'active' : ''}
-                  onClick={() => {
-                    transport.haptic('selection');
-                    setMusicSubTab('queue');
-                  }}
-                >
-                  Fila ({state.queue.length})
-                </button>
-              </div>
+          {/* ================= TAB 2: MÍDIA (YT MUSIC vs YOUTUBE VÍDEOS — 100% SEPARADOS!) ================= */}
+          {tab === 'music' && (() => {
+            const isVideo = mediaChannel === 'youtube';
+            const subView = isVideo ? videoView : musicView;
+            const setSubView = isVideo ? setVideoView : setMusicView;
+            const activeQ = isVideo ? (state.videoQueue || []) : (state.musicQueue || []);
+            const activeIdx = isVideo ? state.videoQueueIndex : state.musicQueueIndex;
+            const activeEnded = isVideo ? state.videoQueueEnded : state.musicQueueEnded;
+            const activeAutoplay = isVideo ? state.videoAutoplay : state.musicAutoplay;
+            const activeSuggestions = isVideo ? (state.videoSuggestions || []) : (state.musicSuggestions || []);
+            const curQuery = isVideo ? videoQuery : musicQuery;
+            const setCurQuery = isVideo ? setVideoQuery : setMusicQuery;
+            const curSearching = isVideo ? videoSearching : musicSearching;
+            const curResults = isVideo ? videoResults : musicResults;
+            const chips = isVideo ? VIDEO_CHIPS : MUSIC_CHIPS;
 
-              {musicSubTab !== 'queue' ? (
-                <>
-                  <form
-                    className="search-bar apple-glass"
-                    onSubmit={(e) => {
-                      e.preventDefault();
-                      runSearch();
+            const addToChannel = (item: SearchResultItem, playNow: boolean) => {
+              transport.haptic(playNow ? 'medium' : 'light');
+              transport.send('queue.add', {
+                channel: mediaChannel,
+                item: { ...item, source: mediaChannel },
+                playNow,
+              });
+              if (playNow) {
+                flashToast(`Tocando: ${item.title.slice(0, 26)}`);
+              } else {
+                const k = `${mediaChannel}_${item.videoId}`;
+                setAddedIds((prev) => ({ ...prev, [k]: true }));
+                flashToast(isVideo ? 'Vídeo adicionado à fila!' : 'Música adicionada à fila!');
+                window.setTimeout(() => setAddedIds((prev) => ({ ...prev, [k]: false })), 1600);
+              }
+            };
+
+            return (
+              <>
+                {/* Two Completely Separated App Channels */}
+                <div className="channel-switcher">
+                  <button
+                    className={`channel-pill pressable ${!isVideo ? 'active-music' : ''}`}
+                    onClick={() => {
+                      transport.haptic('selection');
+                      setMediaChannel('ytmusic');
                     }}
                   >
-                    <IconSearch size={18} />
-                    <input
-                      type="text"
-                      value={query}
-                      onChange={(e) => setQuery(e.target.value)}
-                      placeholder={
-                        musicSubTab === 'ytmusic'
-                          ? 'Buscar música, artista ou karaokê...'
-                          : 'Buscar vídeo no YouTube...'
-                      }
-                    />
-                    <button type="submit" className="search-go-btn pressable">
-                      Buscar
-                    </button>
-                  </form>
+                    <IconMusic size={16} />
+                    <span>YT Music</span>
+                    <span className="channel-badge tabular">{(state.musicQueue || []).length}</span>
+                  </button>
+                  <button
+                    className={`channel-pill pressable ${isVideo ? 'active-video' : ''}`}
+                    onClick={() => {
+                      transport.haptic('selection');
+                      setMediaChannel('youtube');
+                    }}
+                  >
+                    <IconPlay size={14} />
+                    <span>YouTube</span>
+                    <span className="channel-badge tabular">{(state.videoQueue || []).length}</span>
+                  </button>
+                </div>
 
-                  <div className="chip-row scroll-x">
-                    {QUICK_CHIPS.map((c) => (
+                {/* Channel-Scoped Search vs Queue+Suggestions Switch */}
+                <div className="segmented">
+                  <button
+                    className={subView === 'search' ? 'active' : ''}
+                    onClick={() => {
+                      transport.haptic('selection');
+                      setSubView('search');
+                    }}
+                  >
+                    {isVideo ? 'Buscar Vídeos' : 'Buscar Músicas'}
+                  </button>
+                  <button
+                    className={subView === 'queue' ? 'active' : ''}
+                    onClick={() => {
+                      transport.haptic('selection');
+                      setSubView('queue');
+                    }}
+                  >
+                    {isVideo ? `Fila Vídeos (${activeQ.length})` : `Fila Músicas (${activeQ.length})`}
+                  </button>
+                </div>
+
+                {subView === 'search' ? (
+                  <>
+                    <form
+                      className="search-bar apple-glass"
+                      onSubmit={(e) => {
+                        e.preventDefault();
+                        runSearch();
+                      }}
+                    >
+                      <IconSearch size={18} />
+                      <input
+                        type="text"
+                        value={curQuery}
+                        onChange={(e) => setCurQuery(e.target.value)}
+                        placeholder={
+                          isVideo
+                            ? 'Buscar vídeo, show ou podcast no YouTube...'
+                            : 'Buscar música, artista ou karaokê no YT Music...'
+                        }
+                      />
                       <button
-                        key={c}
-                        className="chip pressable"
-                        onClick={() => runSearch(c)}
+                        type="submit"
+                        className="search-go-btn pressable"
+                        style={{ background: isVideo ? '#ff3b30' : 'var(--apple-pink)' }}
                       >
-                        {c}
+                        Buscar
                       </button>
-                    ))}
-                  </div>
+                    </form>
 
-                  <div className="media-list scroll-y">
-                    {searching && (
-                      <div style={{ textAlign: 'center', padding: 28, color: 'var(--label-secondary)' }}>
-                        Buscando no {musicSubTab === 'ytmusic' ? 'YouTube Music' : 'YouTube'}...
-                      </div>
-                    )}
-                    {!searching && results.length === 0 && (
-                      <div style={{ textAlign: 'center', padding: 32, color: 'var(--label-secondary)', fontSize: 14 }}>
-                        Digite uma música ou toque em um estilo acima para buscar e montar sua fila de karaokê.
-                      </div>
-                    )}
-                    {!searching &&
-                      results.map((item) => {
-                        void thumbTick;
-                        const thumb = transport.getCachedThumb(item.thumbKey);
-                        return (
-                          <div key={item.videoId} className="media-row">
-                            <div className="media-thumb">
-                              {thumb ? <img src={thumb} alt="" /> : <IconMusic size={22} />}
-                            </div>
-                            <div className="media-info">
-                              <div className="media-title">{item.title}</div>
-                              <div className="media-sub">
-                                {item.artist} {item.duration ? `· ${item.duration}` : ''}
+                    <div className="chip-row scroll-x">
+                      {chips.map((c) => (
+                        <button
+                          key={c}
+                          className="chip pressable"
+                          onClick={() => runSearch(c, mediaChannel)}
+                        >
+                          {c}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="media-list scroll-y">
+                      {curSearching && (
+                        <div style={{ textAlign: 'center', padding: 28, color: 'var(--label-secondary)' }}>
+                          Buscando no {isVideo ? 'YouTube Vídeos' : 'YouTube Music'}...
+                        </div>
+                      )}
+                      {!curSearching && curResults.length === 0 && (
+                        <div style={{ textAlign: 'center', padding: 26, color: 'var(--label-secondary)', fontSize: 14 }}>
+                          {isVideo
+                            ? 'Busque vídeos do YouTube — sua fila de vídeos fica totalmente separada das músicas.'
+                            : 'Busque músicas ou karaokês — sua fila do YT Music nunca mistura com vídeos.'}
+                        </div>
+                      )}
+                      {!curSearching &&
+                        curResults.map((item) => {
+                          void thumbTick;
+                          const thumb = transport.getCachedThumb(item.thumbKey);
+                          const addKey = `${mediaChannel}_${item.videoId}`;
+                          return (
+                            <div key={item.videoId} className="media-row">
+                              <div className="media-thumb">
+                                {thumb ? <img src={thumb} alt="" /> : (isVideo ? <IconPlay size={20} /> : <IconMusic size={22} />)}
+                              </div>
+                              <div className="media-info">
+                                <div className="media-title">{item.title}</div>
+                                <div className="media-sub">
+                                  {item.artist} {item.duration ? `· ${item.duration}` : ''}
+                                </div>
+                              </div>
+                              <div className="media-actions">
+                                <button
+                                  className="pill-btn primary pressable"
+                                  style={isVideo ? { background: '#ff3b30' } : undefined}
+                                  onClick={() => addToChannel(item, true)}
+                                >
+                                  <IconPlay size={11} /> Tocar
+                                </button>
+                                <button
+                                  className="pill-btn subtle pressable"
+                                  style={addedIds[addKey] ? { background: 'var(--apple-green)', color: '#000' } : undefined}
+                                  onClick={() => addToChannel(item, false)}
+                                >
+                                  {addedIds[addKey] ? '✓ Na fila' : <><IconPlus size={12} /> Fila</>}
+                                </button>
                               </div>
                             </div>
-                            <div className="media-actions">
-                              <button
-                                className="pill-btn primary pressable"
-                                onClick={() => {
-                                  transport.haptic('medium');
-                                  transport.send('queue.add', { item, playNow: true });
-                                  flashToast(`Tocando: ${item.title.slice(0, 26)}`);
-                                }}
-                              >
-                                <IconPlay size={11} /> Tocar
-                              </button>
-                              <button
-                                className="pill-btn subtle pressable"
-                                style={addedIds[item.videoId] ? { background: 'var(--apple-green)', color: '#000' } : undefined}
-                                onClick={() => {
-                                  transport.haptic('light');
-                                  transport.send('queue.add', { item, playNow: false });
-                                  setAddedIds((prev) => ({ ...prev, [item.videoId]: true }));
-                                  flashToast('Adicionado à fila!');
-                                  window.setTimeout(
-                                    () => setAddedIds((prev) => ({ ...prev, [item.videoId]: false })),
-                                    1600
-                                  );
-                                }}
-                              >
-                                {addedIds[item.videoId] ? '✓ Na fila' : <><IconPlus size={12} /> Fila</>}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                  </div>
-                </>
-              ) : (
-                <>
-                  {/* Apple Music Full Now Playing Card */}
-                  <div className="np-card apple-glass">
-                    <div className="np-top">
-                      <div className="np-art">
-                        {currentArt ? <img src={currentArt} alt="" /> : <IconMusic size={28} />}
-                      </div>
-                      <div className="media-info">
-                        <div className="media-title" style={{ fontSize: 16 }}>
-                          {state.nowPlaying.title || 'Nada tocando'}
-                        </div>
-                        <div className="media-sub">{state.nowPlaying.artist || 'Escolha na aba busca'}</div>
-                      </div>
+                          );
+                        })}
                     </div>
+                  </>
+                ) : (
+                  <>
+                    {/* Now Playing Card */}
+                    <div className="np-card apple-glass">
+                      <div className="np-top">
+                        <div className="np-art">
+                          {currentArt ? <img src={currentArt} alt="" /> : (isVideo ? <IconPlay size={24} /> : <IconMusic size={28} />)}
+                        </div>
+                        <div className="media-info">
+                          <div className="media-title" style={{ fontSize: 15.5 }}>
+                            {state.nowPlaying.title || (isVideo ? 'Nenhum vídeo tocando' : 'Nenhuma música tocando')}
+                          </div>
+                          <div className="media-sub">
+                            {state.nowPlaying.source === 'youtube' ? 'YouTube Vídeo · ' : state.nowPlaying.source === 'ytmusic' ? 'YT Music · ' : ''}
+                            {state.nowPlaying.artist || 'Escolha na busca ou sugestões'}
+                          </div>
+                        </div>
+                      </div>
 
-                    <div>
-                      <div
-                        style={{
-                          height: 6,
-                          borderRadius: 99,
-                          background: 'rgba(255,255,255,0.16)',
-                          overflow: 'hidden',
-                        }}
-                      >
+                      <div>
                         <div
                           style={{
-                            width: `${progressPct}%`,
-                            height: '100%',
-                            background: '#fff',
+                            height: 6,
+                            borderRadius: 99,
+                            background: 'rgba(255,255,255,0.16)',
+                            overflow: 'hidden',
                           }}
-                        />
+                        >
+                          <div style={{ width: `${progressPct}%`, height: '100%', background: '#fff' }} />
+                        </div>
+                        <div
+                          className="tabular"
+                          style={{
+                            display: 'flex',
+                            justifyContent: 'space-between',
+                            fontSize: 11,
+                            color: 'var(--label-secondary)',
+                            marginTop: 5,
+                          }}
+                        >
+                          <span>{fmtTime(state.nowPlaying.positionSec)}</span>
+                          <span>{fmtTime(state.nowPlaying.durationSec)}</span>
+                        </div>
                       </div>
-                      <div
-                        className="tabular"
-                        style={{
-                          display: 'flex',
-                          justifyContent: 'space-between',
-                          fontSize: 11,
-                          color: 'var(--label-secondary)',
-                          marginTop: 5,
-                        }}
-                      >
-                        <span>{fmtTime(state.nowPlaying.positionSec)}</span>
-                        <span>{fmtTime(state.nowPlaying.durationSec)}</span>
+
+                      <div className="np-controls">
+                        <button
+                          className="np-ghost pressable"
+                          onClick={() => {
+                            transport.haptic('light');
+                            transport.send('media.command', { action: 'prev' });
+                          }}
+                        >
+                          <IconPrev size={20} />
+                        </button>
+                        <button
+                          className="np-circle pressable"
+                          onClick={() => {
+                            transport.haptic('medium');
+                            transport.send('media.command', { action: 'playPause' });
+                          }}
+                        >
+                          {state.nowPlaying.isPlaying ? <IconPause size={22} /> : <IconPlay size={22} />}
+                        </button>
+                        <button
+                          className="np-ghost pressable"
+                          onClick={() => {
+                            transport.haptic('light');
+                            transport.send('media.command', { action: 'next' });
+                          }}
+                        >
+                          <IconNext size={20} />
+                        </button>
+                        <button
+                          className="np-ghost pressable"
+                          title="Alternar Vídeo / Palco Karaokê"
+                          onClick={() => {
+                            transport.haptic('light');
+                            transport.send('media.command', { action: 'toggleVideoView' });
+                          }}
+                        >
+                          <IconFullscreen size={18} />
+                        </button>
                       </div>
                     </div>
 
-                    <div className="np-controls">
-                      <button
-                        className="np-ghost pressable"
-                        onClick={() => {
-                          transport.haptic('light');
-                          transport.send('media.command', { action: 'prev' });
-                        }}
-                      >
-                        <IconPrev size={20} />
-                      </button>
-                      <button
-                        className="np-circle pressable"
-                        onClick={() => {
-                          transport.haptic('medium');
-                          transport.send('media.command', { action: 'playPause' });
-                        }}
-                      >
-                        {state.nowPlaying.isPlaying ? <IconPause size={22} /> : <IconPlay size={22} />}
-                      </button>
-                      <button
-                        className="np-ghost pressable"
-                        onClick={() => {
-                          transport.haptic('light');
-                          transport.send('media.command', { action: 'next' });
-                        }}
-                      >
-                        <IconNext size={20} />
-                      </button>
-                      <button
-                        className="np-ghost pressable"
-                        title="Alternar Vídeo / Palco Karaokê"
-                        onClick={() => {
-                          transport.haptic('light');
-                          transport.send('media.command', { action: 'toggleVideoView' });
-                        }}
-                      >
-                        <IconFullscreen size={18} />
-                      </button>
-                    </div>
-                  </div>
-
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="settings-group-title">A Seguir ({state.queue.length})</span>
-                    {state.queue.length > 0 && (
-                      <button
-                        className="pill-btn danger pressable"
-                        onClick={() => {
-                          transport.haptic('medium');
-                          transport.send('queue.clear', {});
-                        }}
-                      >
-                        Limpar Fila
-                      </button>
-                    )}
-                  </div>
-
-                  <div className="media-list scroll-y">
-                    {state.queue.map((q, idx) => {
-                      const thumb = transport.getCachedThumb(q.thumbKey);
-                      const isCur = idx === state.queueIndex;
-                      return (
-                        <div key={q.id} className={`media-row ${isCur ? 'playing' : ''}`}>
-                          <div
-                            className="media-thumb pressable"
-                            onClick={() => {
-                              transport.haptic('light');
-                              transport.send('queue.playIndex', { index: idx });
-                            }}
-                          >
-                            {thumb ? <img src={thumb} alt="" /> : <IconMusic size={20} />}
-                          </div>
-                          <div
-                            className="media-info pressable"
-                            onClick={() => {
-                              transport.haptic('light');
-                              transport.send('queue.playIndex', { index: idx });
-                            }}
-                          >
-                            <div className="media-title">{q.title}</div>
-                            <div className="media-sub">
-                              #{idx + 1} · {q.artist}
-                            </div>
-                          </div>
+                    {/* Queue Controls + Apple ∞ Autoplay Toggle */}
+                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, flexShrink: 0 }}>
+                      <span className="settings-group-title">
+                        {isVideo ? `Fila de Vídeos (${activeQ.length})` : `Fila de Músicas (${activeQ.length})`}
+                      </span>
+                      <div style={{ display: 'flex', gap: 6 }}>
+                        <button
+                          className="pill-btn pressable"
+                          style={
+                            activeAutoplay
+                              ? { background: 'var(--apple-green)', color: '#000' }
+                              : { background: 'var(--glass-bg-hover)', color: 'var(--label-primary)' }
+                          }
+                          onClick={() => {
+                            transport.haptic('selection');
+                            transport.send('queue.setAutoplay', {
+                              channel: mediaChannel,
+                              enabled: !activeAutoplay,
+                            });
+                          }}
+                        >
+                          ∞ Autoplay {activeAutoplay ? 'ON' : 'OFF'}
+                        </button>
+                        {activeQ.length > 0 && (
                           <button
                             className="pill-btn danger pressable"
                             onClick={() => {
-                              transport.haptic('light');
-                              transport.send('queue.remove', { id: q.id });
+                              transport.haptic('medium');
+                              transport.send('queue.clear', { channel: mediaChannel });
                             }}
                           >
-                            <IconTrash size={14} />
+                            Limpar
                           </button>
-                        </div>
-                      );
-                    })}
-                  </div>
-                </>
-              )}
-            </>
-          )}
+                        )}
+                      </div>
+                    </div>
+
+                    {activeEnded && (
+                      <div className="sugg-banner">
+                        <span>Fim da fila! Escolha a próxima sugestão abaixo:</span>
+                      </div>
+                    )}
+
+                    <div className="media-list scroll-y">
+                      {activeQ.map((q, idx) => {
+                        void thumbTick;
+                        const thumb = transport.getCachedThumb(q.thumbKey);
+                        const isCur = idx === activeIdx && !activeEnded;
+                        return (
+                          <div key={q.id} className={`media-row ${isCur ? 'playing' : ''}`}>
+                            <div
+                              className="media-thumb pressable"
+                              onClick={() => {
+                                transport.haptic('light');
+                                transport.send('queue.playIndex', { channel: mediaChannel, index: idx });
+                              }}
+                            >
+                              {thumb ? <img src={thumb} alt="" /> : (isVideo ? <IconPlay size={18} /> : <IconMusic size={20} />)}
+                            </div>
+                            <div
+                              className="media-info pressable"
+                              onClick={() => {
+                                transport.haptic('light');
+                                transport.send('queue.playIndex', { channel: mediaChannel, index: idx });
+                              }}
+                            >
+                              <div className="media-title">{q.title}</div>
+                              <div className="media-sub">
+                                #{idx + 1} · {q.artist}
+                              </div>
+                            </div>
+                            <button
+                              className="pill-btn danger pressable"
+                              onClick={() => {
+                                transport.haptic('light');
+                                transport.send('queue.remove', { channel: mediaChannel, id: q.id });
+                              }}
+                            >
+                              <IconTrash size={14} />
+                            </button>
+                          </div>
+                        );
+                      })}
+
+                      {/* LIVE PERSONALIZED UP-NEXT SUGGESTIONS */}
+                      {activeSuggestions.length > 0 && (
+                        <>
+                          <div
+                            style={{
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              marginTop: 8,
+                              padding: '4px 2px',
+                            }}
+                          >
+                            <span className="settings-group-title" style={{ color: 'var(--apple-teal)' }}>
+                              {isVideo ? 'Sugestões de Próximos Vídeos' : 'Sugestões de Próximas Músicas'}
+                            </span>
+                            <button
+                              className="pill-btn subtle pressable"
+                              style={{ fontSize: 11, padding: '4px 9px' }}
+                              onClick={() => {
+                                transport.haptic('light');
+                                transport.send('suggestions.refresh', { channel: mediaChannel });
+                              }}
+                            >
+                              Atualizar
+                            </button>
+                          </div>
+
+                          {activeSuggestions.map((sug) => {
+                            void thumbTick;
+                            const thumb = transport.getCachedThumb(sug.thumbKey);
+                            const addKey = `${mediaChannel}_${sug.videoId}`;
+                            return (
+                              <div key={sug.videoId} className="media-row">
+                                <div className="media-thumb">
+                                  {thumb ? <img src={thumb} alt="" /> : (isVideo ? <IconPlay size={18} /> : <IconMusic size={20} />)}
+                                </div>
+                                <div className="media-info">
+                                  <div className="media-title">{sug.title}</div>
+                                  <div className="media-sub">
+                                    {sug.artist} {sug.duration ? `· ${sug.duration}` : ''}
+                                  </div>
+                                </div>
+                                <div className="media-actions">
+                                  <button
+                                    className="pill-btn primary pressable"
+                                    style={isVideo ? { background: '#ff3b30' } : undefined}
+                                    onClick={() => addToChannel(sug, true)}
+                                  >
+                                    <IconPlay size={11} /> Tocar
+                                  </button>
+                                  <button
+                                    className="pill-btn subtle pressable"
+                                    style={addedIds[addKey] ? { background: 'var(--apple-green)', color: '#000' } : undefined}
+                                    onClick={() => addToChannel(sug, false)}
+                                  >
+                                    {addedIds[addKey] ? '✓ Na fila' : <><IconPlus size={12} /> Fila</>}
+                                  </button>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </>
+                      )}
+                    </div>
+                  </>
+                )}
+              </>
+            );
+          })()}
 
           {/* ================= TAB 3: CONTROLE APPLE TV ================= */}
           {tab === 'remote' && (
@@ -1514,7 +1691,10 @@ export const RemoteApp: React.FC = () => {
           <div
             className="mini-player apple-glass-strong pressable"
             onClick={() => {
-              setMusicSubTab('queue');
+              const ch = state.nowPlaying.source === 'youtube' ? 'youtube' : 'ytmusic';
+              setMediaChannel(ch);
+              if (ch === 'youtube') setVideoView('queue');
+              else setMusicView('queue');
               setTab('music');
             }}
           >
@@ -1556,7 +1736,7 @@ export const RemoteApp: React.FC = () => {
         <nav className="tab-bar apple-glass-strong">
           {[
             { id: 'home', label: 'Início', icon: <IconHome size={20} /> },
-            { id: 'music', label: 'Música', icon: <IconMusic size={20} /> },
+            { id: 'music', label: 'Mídia', icon: <IconMusic size={20} /> },
             { id: 'remote', label: 'Controle', icon: <IconRemote size={20} /> },
             { id: 'games', label: 'Jogos', icon: <IconGamepad size={20} /> },
             { id: 'car', label: 'Carro', icon: <IconCar size={20} /> },
