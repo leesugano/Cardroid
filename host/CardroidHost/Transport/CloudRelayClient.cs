@@ -10,6 +10,7 @@ namespace CardroidHost.Transport;
 /// Outbound WebSocket from the car to the Cardroid relay (wss://cardroid.leesugano.space/host).
 /// The CHUWI is on mobile internet / CGNAT, so passengers' phones can never reach it directly: the car
 /// dials out, authenticates with a shared secret, and the relay forwards guest traffic both ways.
+/// Owner phones are full remotes: they receive everything the car broadcasts (see BroadcastToOwnersAsync).
 /// Reconnects forever with backoff; a watchdog drops links that die silently (tunnels, dead hotspots).
 /// </summary>
 public sealed class CloudRelayClient : IDisposable
@@ -17,6 +18,7 @@ public sealed class CloudRelayClient : IDisposable
     private static readonly TimeSpan SilenceTimeout = TimeSpan.FromSeconds(75); // relay pings every 25s
     private static readonly TimeSpan SendTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GuestStateRefresh = TimeSpan.FromSeconds(15);
+    private static readonly TimeSpan OwnerStateRefresh = TimeSpan.FromSeconds(15);
 
     private readonly CancellationTokenSource _cts = new();
     private readonly SemaphoreSlim _sendLock = new(1, 1);
@@ -28,6 +30,11 @@ public sealed class CloudRelayClient : IDisposable
 
     private string _lastGuestStateKey = "";
     private DateTime _lastGuestStateUtc = DateTime.MinValue;
+    private string _lastOwnerStateKey = "";
+    private DateTime _lastOwnerStateUtc = DateTime.MinValue;
+
+    /// <summary>Owner phones currently admitted (kept up to date by the car); nothing is sent to owners while 0.</summary>
+    public int OwnersOnline { get; set; }
 
     public bool IsConfigured => _url != null && _secret.Length >= 24;
     public bool IsConnected => _ws?.State == WebSocketState.Open;
@@ -74,6 +81,7 @@ public sealed class CloudRelayClient : IDisposable
                 wasConnected = true;
                 _lastReceiveUtc = DateTime.UtcNow;
                 _lastGuestStateKey = "";
+                _lastOwnerStateKey = "";
                 delay = TimeSpan.FromSeconds(2);
                 ConnectionChanged?.Invoke(true);
 
@@ -190,11 +198,15 @@ public sealed class CloudRelayClient : IDisposable
             payload = new { sid, msg = new OutboundMessage { Type = type, Payload = payload } }
         }));
 
-    public Task AuthorizeGuestAsync(string sid, string deviceId) =>
-        SendRawAsync(ProtocolJson.Serialize(new { type = "relay.auth", payload = new { sid, deviceId } }));
+    public Task AuthorizeGuestAsync(string sid, string deviceId, bool owner) =>
+        SendRawAsync(ProtocolJson.Serialize(new
+        {
+            type = "relay.auth",
+            payload = new { sid, deviceId, role = owner ? "owner" : "guest" }
+        }));
 
     /// <summary>De-authorizes the matching phones on the relay and tells them why.</summary>
-    public Task KickAsync(string? deviceId, bool all, string reasonCode) =>
+    public Task KickAsync(string? deviceId, bool all, string reasonCode, bool keepOwners = false) =>
         SendRawAsync(ProtocolJson.Serialize(new
         {
             type = "relay.kick",
@@ -202,9 +214,45 @@ public sealed class CloudRelayClient : IDisposable
             {
                 deviceId,
                 all,
+                keepOwners,
                 msg = new OutboundMessage { Type = "guest.error", Payload = new { code = reasonCode } }
             }
         }));
+
+    /// <summary>
+    /// Owner phones get everything the car broadcasts to its trusted remotes, except the OTA file transfer
+    /// meant for the MI 8 Lite. Snapshots that only differ in playback position are thinned to one every
+    /// 15s (the web remote interpolates the progress bar), so an idle song costs almost no mobile data.
+    /// </summary>
+    public Task BroadcastToOwnersAsync(string type, object? payload, string? id = null)
+    {
+        if (OwnersOnline <= 0 || !IsConnected) return Task.CompletedTask;
+        if (type.StartsWith("ota.transfer", StringComparison.Ordinal)) return Task.CompletedTask;
+
+        if (type == "state.snapshot" && payload is CardroidState state)
+        {
+            var key = StateKeyWithoutPosition(state);
+            var now = DateTime.UtcNow;
+            if (key == _lastOwnerStateKey && now - _lastOwnerStateUtc < OwnerStateRefresh) return Task.CompletedTask;
+            _lastOwnerStateKey = key;
+            _lastOwnerStateUtc = now;
+        }
+
+        return SendRawAsync(ProtocolJson.Serialize(new
+        {
+            type = "relay.broadcast",
+            payload = new { to = "owners", msg = new OutboundMessage { Type = type, Id = id, Payload = payload } }
+        }));
+    }
+
+    private static string StateKeyWithoutPosition(CardroidState state)
+    {
+        var np = state.NowPlaying;
+        var pos = np.PositionSec;
+        np.PositionSec = 0;
+        try { return ProtocolJson.Serialize(state); }
+        finally { np.PositionSec = pos; }
+    }
 
     /// <summary>
     /// Fans the car's state out to every admitted phone. Snapshots that only differ in playback position
@@ -222,7 +270,7 @@ public sealed class CloudRelayClient : IDisposable
         var line = ProtocolJson.Serialize(new
         {
             type = "relay.broadcast",
-            payload = new { msg = new OutboundMessage { Type = "state.snapshot", Payload = GuestStateView.Build(state) } }
+            payload = new { to = "guests", msg = new OutboundMessage { Type = "state.snapshot", Payload = GuestStateView.Build(state) } }
         });
         return SendRawAsync(line);
     }

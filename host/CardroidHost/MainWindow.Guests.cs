@@ -6,9 +6,10 @@ using CardroidHost.Services;
 namespace CardroidHost;
 
 /// <summary>
-/// Passenger phones (cardroid.leesugano.space). Guests reach the car only through the relay and only
-/// through this file: they may search, add songs/videos to the queues and remove the items they added
-/// themselves. Volume, playback, streaming logins, games, system power and OTA stay with the MI 8 Lite.
+/// Phones on cardroid.leesugano.space. They reach the car only through the relay and only through this
+/// file. Passengers may search, add songs/videos to the queues and remove the items they added
+/// themselves. Owner phones are full remotes (they replace the MI 8 Lite): their commands go to the same
+/// handler as Bluetooth, minus the few that only make sense on the CHUWI itself (OtaBlockedForOwners).
 /// </summary>
 public partial class MainWindow
 {
@@ -17,11 +18,16 @@ public partial class MainWindow
     private static readonly TimeSpan GuestSearchInterval = TimeSpan.FromSeconds(1);
     private static readonly Regex VideoIdRegex = new("^[A-Za-z0-9_-]{11}$", RegexOptions.Compiled);
 
+    // Changing where updates come from, or pushing local files, stays a local (CHUWI / Bluetooth) action:
+    // a stolen phone cookie must never be able to point the car at someone else's update server.
+    private static readonly HashSet<string> OtaBlockedForOwners = ["ota.setRepo", "ota.pushLocalUi", "ota.hello", "ota.transfer.ack"];
+
     private sealed class GuestSession
     {
         public required string Sid { get; init; }
         public required string DeviceId { get; init; }
         public required string Name { get; init; }
+        public bool IsOwner { get; init; }
         public DateTime LastSearchUtc { get; set; } = DateTime.MinValue;
     }
 
@@ -54,6 +60,7 @@ public partial class MainWindow
     private void RefreshGuestState()
     {
         var onlineIds = _guestSessions.Values.Select(s => s.DeviceId).ToHashSet();
+        _hub.Relay.OwnersOnline = _guestSessions.Values.Count(s => s.IsOwner);
         _state.Guests = new GuestAccessState
         {
             Enabled = _guests.Enabled,
@@ -61,9 +68,11 @@ public partial class MainWindow
             RelayConnected = _hub.Relay.IsConnected,
             PublicUrl = _guests.PublicUrl,
             PairingUrl = _guests.PairingUrl,
+            OwnerSetupUrl = _guests.OwnerSetupUrl,
             OnlineCount = onlineIds.Count,
             Devices = _guests.Devices
-                .OrderByDescending(d => onlineIds.Contains(d.Id))
+                .OrderByDescending(d => d.IsOwner)
+                .ThenByDescending(d => onlineIds.Contains(d.Id))
                 .ThenByDescending(d => d.LastSeenUtc)
                 .Select(d => new GuestDeviceInfo
                 {
@@ -71,7 +80,8 @@ public partial class MainWindow
                     Name = d.Name,
                     CreatedUtc = new DateTimeOffset(DateTime.SpecifyKind(d.CreatedUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
                     LastSeenUtc = new DateTimeOffset(DateTime.SpecifyKind(d.LastSeenUtc, DateTimeKind.Utc)).ToUnixTimeMilliseconds(),
-                    Online = onlineIds.Contains(d.Id)
+                    Online = onlineIds.Contains(d.Id),
+                    IsOwner = d.IsOwner
                 })
                 .ToList()
         };
@@ -85,11 +95,6 @@ public partial class MainWindow
     {
         _guestSessions.Remove(sid);
         if (string.IsNullOrEmpty(token)) return; // new phone: waits on the page for the QR pairing
-        if (!_guests.Enabled)
-        {
-            await _hub.Relay.SendToGuestAsync(sid, "guest.error", new { code = "disabled" });
-            return;
-        }
 
         var device = _guests.Authenticate(token);
         if (device == null)
@@ -97,16 +102,23 @@ public partial class MainWindow
             await _hub.Relay.SendToGuestAsync(sid, "guest.error", new { code = "revoked" });
             return;
         }
+        if (!device.IsOwner && !_guests.Enabled) // turning passengers off never locks the owner out
+        {
+            await _hub.Relay.SendToGuestAsync(sid, "guest.error", new { code = "disabled" });
+            return;
+        }
         await AdmitGuestAsync(sid, device);
     }
 
     private async Task AdmitGuestAsync(string sid, GuestDevice device)
     {
-        _guestSessions[sid] = new GuestSession { Sid = sid, DeviceId = device.Id, Name = device.Name };
-        await _hub.Relay.AuthorizeGuestAsync(sid, device.Id);
-        await _hub.Relay.SendToGuestAsync(sid, "guest.welcome", new { deviceId = device.Id, name = device.Name });
-        await _hub.Relay.SendToGuestAsync(sid, "state.snapshot", GuestStateView.Build(_state));
+        _guestSessions[sid] = new GuestSession { Sid = sid, DeviceId = device.Id, Name = device.Name, IsOwner = device.IsOwner };
+        await _hub.Relay.AuthorizeGuestAsync(sid, device.Id, device.IsOwner);
+        await _hub.Relay.SendToGuestAsync(sid, "guest.welcome",
+            new { deviceId = device.Id, name = device.Name, role = device.IsOwner ? "owner" : "guest" });
         RefreshGuestState();
+        if (device.IsOwner) await _hub.Relay.SendToGuestAsync(sid, "state.snapshot", _state);
+        else await _hub.Relay.SendToGuestAsync(sid, "state.snapshot", GuestStateView.Build(_state));
         await BroadcastStateAsync();
     }
 
@@ -120,20 +132,18 @@ public partial class MainWindow
 
         if (msg.Type == "guest.pair")
         {
-            if (!_guests.Enabled)
+            var outcome = _guests.TryPair(GetString(p, "code"), GetString(p, "name"), _guests.Enabled, out var device, out var token);
+            if (outcome != PairOutcome.Ok || device == null)
             {
-                await _hub.Relay.SendToGuestAsync(sid, "guest.error", new { code = "disabled" });
+                await _hub.Relay.SendToGuestAsync(sid, "guest.error",
+                    new { code = outcome == PairOutcome.GuestsDisabled ? "disabled" : "bad_code" });
                 return;
             }
-            var paired = _guests.TryPair(GetString(p, "code"), GetString(p, "name"));
-            if (paired == null)
-            {
-                await _hub.Relay.SendToGuestAsync(sid, "guest.error", new { code = "bad_code" });
-                return;
-            }
-            var (device, token) = paired.Value;
-            await _hub.Relay.SendToGuestAsync(sid, "guest.paired", new { token, deviceId = device.Id, name = device.Name });
-            ShowToast($"{device.Name} conectou o celular ao Cardroid");
+            await _hub.Relay.SendToGuestAsync(sid, "guest.paired",
+                new { token, deviceId = device.Id, name = device.Name, role = device.IsOwner ? "owner" : "guest" });
+            ShowToast(device.IsOwner
+                ? $"{device.Name} agora controla o Cardroid pelo celular"
+                : $"{device.Name} conectou o celular ao Cardroid");
             await AdmitGuestAsync(sid, device);
             return;
         }
@@ -142,6 +152,19 @@ public partial class MainWindow
         {
             _guestSessions.Remove(sid);
             await _hub.Relay.SendToGuestAsync(sid, "guest.error", new { code = "unauthorized" });
+            return;
+        }
+
+        if (msg.Type == "guest.leave")
+        {
+            // The phone removed itself ("Sair deste carro")
+            await RemoveDeviceAsync(session.DeviceId, "left");
+            return;
+        }
+
+        if (session.IsOwner && _guests.IsOwnerDevice(session.DeviceId))
+        {
+            await HandleOwnerMessageAsync(session, msg);
             return;
         }
 
@@ -166,17 +189,31 @@ public partial class MainWindow
             case "queue.remove":
                 await HandleGuestQueueRemoveAsync(session, p);
                 break;
-
-            case "guest.leave":
-                // The passenger removed this phone themselves ("Sair deste carro")
-                _guests.Revoke(session.DeviceId);
-                foreach (var other in _guestSessions.Where(kv => kv.Value.DeviceId == session.DeviceId).Select(kv => kv.Key).ToList())
-                    _guestSessions.Remove(other);
-                await _hub.Relay.KickAsync(session.DeviceId, all: false, "left");
-                RefreshGuestState();
-                await BroadcastStateAsync();
-                break;
         }
+    }
+
+    /// <summary>Owner phone = the MI 8 Lite over the internet: same command handler, same broadcasts.</summary>
+    private async Task HandleOwnerMessageAsync(GuestSession session, ProtocolMessage msg)
+    {
+        if (msg.Type.StartsWith("guest.", StringComparison.Ordinal) || OtaBlockedForOwners.Contains(msg.Type)) return;
+
+        if (msg.Type == "state.request")
+        {
+            // Answer this phone directly: the owner broadcast skips snapshots that did not change
+            await _hub.Relay.SendToGuestAsync(session.Sid, "state.snapshot", _state);
+            return;
+        }
+        await HandleCommandAsync(msg);
+    }
+
+    private async Task RemoveDeviceAsync(string deviceId, string reasonCode)
+    {
+        _guests.Revoke(deviceId);
+        foreach (var sid in _guestSessions.Where(kv => kv.Value.DeviceId == deviceId).Select(kv => kv.Key).ToList())
+            _guestSessions.Remove(sid);
+        await _hub.Relay.KickAsync(deviceId, all: false, reasonCode);
+        RefreshGuestState();
+        await BroadcastStateAsync();
     }
 
     private async Task HandleGuestSearchAsync(GuestSession session, JsonElement? p)
@@ -261,7 +298,7 @@ public partial class MainWindow
     }
 
     // ------------------------------------------------------------------------------------------
-    // Management from the MI 8 Lite (trusted transports only)
+    // Management from trusted controls only (owner phones, MI 8 Lite, local WebSocket)
     // ------------------------------------------------------------------------------------------
 
     private async Task HandleGuestAdminCommandAsync(string type, JsonElement? p)
@@ -274,8 +311,8 @@ public partial class MainWindow
                 _guests.SetEnabled(enabled);
                 if (!enabled)
                 {
-                    _guestSessions.Clear();
-                    await _hub.Relay.KickAsync(null, all: true, "disabled");
+                    RemovePassengerSessions();
+                    await _hub.Relay.KickAsync(null, all: true, "disabled", keepOwners: true);
                 }
                 ShowToast(enabled ? "Celulares dos passageiros liberados" : "Acesso dos passageiros desligado");
                 break;
@@ -297,15 +334,51 @@ public partial class MainWindow
                 break;
             }
             case "guests.revokeAll":
-                _guests.RevokeAll();
-                _guestSessions.Clear();
-                await _hub.Relay.KickAsync(null, all: true, "revoked");
-                ShowToast("Todos os celulares foram removidos");
+                _guests.RevokeAllGuests();
+                RemovePassengerSessions();
+                await _hub.Relay.KickAsync(null, all: true, "revoked", keepOwners: true);
+                ShowToast("Todos os passageiros foram removidos");
                 break;
+
+            case "guests.setOwner":
+            {
+                var deviceId = GetString(p, "deviceId");
+                bool owner = GetBool(p, "owner", false);
+                var result = _guests.SetOwner(deviceId, owner);
+                if (result == "last_owner")
+                {
+                    ShowToast("O carro precisa de pelo menos um celular dono");
+                    break;
+                }
+                var device = _guests.Devices.FirstOrDefault(d => d.Id == deviceId);
+                if (result != "ok" || device == null) return;
+
+                // Phones that are open right now switch role immediately (the page reloads as remote or guest)
+                foreach (var s in _guestSessions.Values.Where(s => s.DeviceId == deviceId).ToList())
+                {
+                    if (!owner && !_guests.Enabled)
+                    {
+                        _guestSessions.Remove(s.Sid);
+                        await _hub.Relay.KickAsync(deviceId, all: false, "disabled");
+                    }
+                    else
+                    {
+                        await AdmitGuestAsync(s.Sid, device);
+                    }
+                }
+                ShowToast(owner ? $"{device.Name} agora é dono do Cardroid" : $"{device.Name} voltou a ser passageiro");
+                break;
+            }
         }
 
         RefreshGuestState();
         await BroadcastStateAsync();
+    }
+
+    private void RemovePassengerSessions()
+    {
+        foreach (var sid in _guestSessions.Where(kv => !kv.Value.IsOwner).Select(kv => kv.Key).ToList())
+            _guestSessions.Remove(sid);
     }
 
     // ------------------------------------------------------------------------------------------

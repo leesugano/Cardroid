@@ -15,6 +15,8 @@ public sealed class CardroidConfig
     public string GuestPublicUrl { get; set; } = "https://cardroid.leesugano.space";
     public bool GuestAccessEnabled { get; set; } = true;
     public string GuestPairingCode { get; set; } = "";
+    // One-time QR shown on the car screen while no phone is the owner yet (cleared by setup -ResetOwner)
+    public string OwnerPairingCode { get; set; } = "";
     public List<GuestDevice> GuestDevices { get; set; } = [];
 }
 
@@ -25,6 +27,7 @@ public sealed class GuestDevice
     public string TokenHash { get; set; } = ""; // SHA-256 of the device token; the token itself only lives on the phone
     public DateTime CreatedUtc { get; set; } = DateTime.UtcNow;
     public DateTime LastSeenUtc { get; set; } = DateTime.UtcNow;
+    public bool IsOwner { get; set; } // full control of the car over the internet (replaces the MI 8 Lite)
 }
 
 public sealed class ConfigService

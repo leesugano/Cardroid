@@ -16,7 +16,9 @@
     "hostEndpoint": "wss://cardroid.leesugano.space/host (Authorization: Bearer <RelaySecret>)",
     "guestEndpoint": "wss://cardroid.leesugano.space/guest (device identified by HttpOnly cookie cardroid_guest)",
     "pairing": "QR code -> https://cardroid.leesugano.space/#p=<pairing code>; guest.pair trades it for a per-device token stored only as a SHA-256 hash on the car",
-    "note": "Guests never reach the trusted command handler: the car applies its own whitelist after the relay one."
+    "ownerPairing": "Only while no device is an owner, the car screen shows https://cardroid.leesugano.space/#o=<owner code>; pairing with it makes that phone an owner (role 'owner' in guest.paired / guest.welcome) and rotates the code. Owners promote others with guests.setOwner; setup-chuwi-carpc.ps1 -ResetOwner clears all owners.",
+    "ownerControl": "https://cardroid.leesugano.space/controle — owner phones send the full remoteToHost set (minus ota.setRepo, ota.pushLocalUi, ota.hello, ota.transfer.ack) and receive every hostToRemote broadcast except ota.transfer.*; state snapshots that differ only in playback position reach owners at most every 15 s.",
+    "note": "Passengers never reach the trusted command handler: the car applies its own whitelist after the relay one. Owners do, after the car re-checks the role on every message."
   },
   "modes": [
     "home",
@@ -57,7 +59,8 @@
       "guests.setEnabled",
       "guests.rotateCode",
       "guests.revoke",
-      "guests.revokeAll"
+      "guests.revokeAll (passengers only; owners stay)",
+      "guests.setOwner"
     ],
     "hostToRemote": [
       "state.snapshot",
@@ -79,7 +82,7 @@
       "ping"
     ],
     "hostToGuest": [
-      "relay.status",
+      "relay.status {hostOnline, paired}",
       "guest.paired",
       "guest.welcome",
       "guest.notice",
@@ -96,9 +99,9 @@
     ],
     "hostToRelay": [
       "relay.to",
-      "relay.auth",
-      "relay.kick",
-      "relay.broadcast"
+      "relay.auth {sid, deviceId, role: guest|owner}",
+      "relay.kick {deviceId | all, reason, keepOwners?}",
+      "relay.broadcast {to: guests|owners, msg}"
     ]
   }
 }

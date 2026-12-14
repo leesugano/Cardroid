@@ -38,7 +38,7 @@ public sealed class OtaManifest
 /// </summary>
 public sealed class OtaUpdateService : IDisposable
 {
-    public const string CurrentHostVersion = "1.3.0";
+    public const string CurrentHostVersion = "1.4.0";
     private const int ChunkBytes = 12 * 1024; // 12 KB raw -> ~16 KB base64 (Bluetooth-friendly!)
     private const int ChunkPaceMs = 35;
 
@@ -48,6 +48,9 @@ public sealed class OtaUpdateService : IDisposable
 
     private OtaManifest? _latestManifest;
     private bool _busy;
+    // The MI 8 Lite reports its UI/APK version on connect; owner phones on the web never do, so without it
+    // only the CHUWI program counts as "update available" (the web page itself is updated on the server).
+    private bool _remoteHelloSeen;
 
     public OtaState State { get; } = new()
     {
@@ -104,6 +107,7 @@ public sealed class OtaUpdateService : IDisposable
 
     public async Task HandleRemoteHelloAsync(string uiVersion, int apkCode, bool isDeviceOwner)
     {
+        _remoteHelloSeen = true;
         if (!string.IsNullOrWhiteSpace(uiVersion)) State.CurrentRemoteUiVersion = uiVersion;
         if (apkCode > 0) State.CurrentRemoteApkCode = apkCode;
         State.RemoteDeviceOwner = isDeviceOwner;
@@ -227,16 +231,13 @@ public sealed class OtaUpdateService : IDisposable
             // 1. Push Remote APK over Bluetooth/USB if native Android versionCode increased
             if (State.RemoteApkNeedsUpdate && m.RemoteApk != null && !string.IsNullOrWhiteSpace(m.RemoteApk.Url))
             {
-                if (!remoteConnected)
+                // Without the MI 8 Lite connected (web-only control) the APK is skipped, not an error:
+                // the CHUWI program still updates below and the phone can catch up later.
+                if (remoteConnected)
                 {
-                    State.Status = "error";
-                    State.Detail = "Conecte o MI 8 Lite para receber a atualiza��o do APK.";
-                    await EmitStateAsync();
-                    return;
+                    var apkFile = await DownloadAndVerifyAsync(m.RemoteApk, "remote_update.apk", "Baixando APK do MI 8 Lite...");
+                    await StreamFileToRemoteAsync("apk", apkFile, m.RemoteApk.Sha256, m.UiVersion, m.ApkVersionCode);
                 }
-
-                var apkFile = await DownloadAndVerifyAsync(m.RemoteApk, "remote_update.apk", "Baixando APK do MI 8 Lite...");
-                await StreamFileToRemoteAsync("apk", apkFile, m.RemoteApk.Sha256, m.UiVersion, m.ApkVersionCode);
             }
             // 2. Otherwise push lightweight Remote UI zip (~70 KB) over Bluetooth (< 1 second!)
             else if (State.RemoteUiNeedsUpdate && m.RemoteUi != null && !string.IsNullOrWhiteSpace(m.RemoteUi.Url))
@@ -468,8 +469,8 @@ Remove-Item -Path $MyInvocation.MyCommand.Path -Force
         string targetUi = string.IsNullOrWhiteSpace(_latestManifest.UiVersion)
             ? _latestManifest.Version
             : _latestManifest.UiVersion;
-        bool uiNewer = CompareSemVer(targetUi, State.CurrentRemoteUiVersion) > 0;
-        bool apkNewer = _latestManifest.ApkVersionCode > State.CurrentRemoteApkCode;
+        bool uiNewer = _remoteHelloSeen && CompareSemVer(targetUi, State.CurrentRemoteUiVersion) > 0;
+        bool apkNewer = _remoteHelloSeen && _latestManifest.ApkVersionCode > State.CurrentRemoteApkCode;
 
         State.RemoteUiNeedsUpdate = uiNewer;
         State.RemoteApkNeedsUpdate = apkNewer;

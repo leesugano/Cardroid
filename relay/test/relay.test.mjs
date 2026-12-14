@@ -225,3 +225,66 @@ test('flooding and pairing brute force are throttled', async () => {
   await close(guesser);
   await close(host);
 });
+
+test('owner phones: full command set, full broadcasts, kept on "remove all passengers"', async () => {
+  const host = await openHost();
+  const OWNER_TOKEN = randomBytes(32).toString('base64url');
+  const owner = await openGuest(`cardroid_guest=${OWNER_TOKEN}`);
+  const guest = await openGuest(`cardroid_guest=${TOKEN}`);
+
+  // A page knows whether it carries a device cookie at all (no cookie → "scan the QR")
+  assert.equal((await waitFor(owner, (m) => m.type === 'relay.status')).payload.paired, true);
+  const anon = await openGuest();
+  assert.equal((await waitFor(anon, (m) => m.type === 'relay.status')).payload.paired, false);
+  await close(anon);
+
+  const ownerOpen = await waitFor(host, (m) => m.type === 'relay.guest.open' && m.payload.token === OWNER_TOKEN);
+  const guestOpen = await waitFor(host, (m) => m.type === 'relay.guest.open' && m.payload.token === TOKEN);
+  const ownerSid = ownerOpen.payload.sid;
+  const guestSid = guestOpen.payload.sid;
+  send(host, 'relay.auth', { sid: ownerSid, deviceId: 'own1', role: 'owner' });
+  send(host, 'relay.auth', { sid: guestSid, deviceId: 'pas1', role: 'guest' });
+  await sleep(80);
+  host.inbox.length = 0;
+
+  // Owner: any command reaches the car; relay control messages never do
+  send(owner, 'media.command', { action: 'next' });
+  send(owner, 'system.command', { action: 'setVolume', value: 40 });
+  send(owner, 'relay.kick', { all: true });
+  // Passenger: still only the whitelist
+  send(guest, 'media.command', { action: 'next' });
+  send(guest, 'queue.add', { item: { videoId: 'abcdefghijk' } });
+  await sleep(200);
+  const fromOwner = host.inbox.filter((m) => m.type === 'relay.guest.msg' && m.payload.sid === ownerSid).map((m) => m.payload.msg.type);
+  const fromGuest = host.inbox.filter((m) => m.type === 'relay.guest.msg' && m.payload.sid === guestSid).map((m) => m.payload.msg.type);
+  assert.deepEqual(fromOwner, ['media.command', 'system.command']);
+  assert.deepEqual(fromGuest, ['queue.add']);
+
+  // Broadcasts are split: full state to owners, guest view to passengers
+  owner.inbox.length = 0;
+  guest.inbox.length = 0;
+  send(host, 'relay.broadcast', { to: 'owners', msg: { type: 'state.snapshot', payload: { full: true } } });
+  send(host, 'relay.broadcast', { to: 'guests', msg: { type: 'state.snapshot', payload: { full: false } } });
+  await sleep(150);
+  assert.deepEqual(owner.inbox.filter((m) => m.type === 'state.snapshot').map((m) => m.payload.full), [true]);
+  assert.deepEqual(guest.inbox.filter((m) => m.type === 'state.snapshot').map((m) => m.payload.full), [false]);
+
+  // "Remove all passengers" keeps the owner connected
+  send(host, 'relay.kick', { all: true, keepOwners: true, msg: { type: 'guest.error', payload: { code: 'revoked' } } });
+  await waitFor(guest, (m) => m.type === 'guest.error' && m.payload.code === 'revoked');
+  await sleep(100);
+  assert.equal(owner.inbox.some((m) => m.type === 'guest.error'), false);
+  host.inbox.length = 0;
+  send(owner, 'media.command', { action: 'prev' });
+  await waitFor(host, (m) => m.type === 'relay.guest.msg' && m.payload.msg.type === 'media.command');
+
+  // The owner's full remote page is served at /controle
+  writeFileSync(join(publicDir, 'controle.html'), '<!doctype html><title>controle</title>');
+  const page = await fetch(`${BASE}/controle`);
+  assert.equal(page.status, 200);
+  assert.match(await page.text(), /controle/);
+
+  await close(owner);
+  await close(guest);
+  await close(host);
+});

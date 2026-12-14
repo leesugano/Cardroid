@@ -192,6 +192,8 @@ export const TvApp: React.FC = () => {
   // Passengers scan this once (cardroid.leesugano.space); only shown while the car is online
   const guests = state.guests;
   const guestQrUrl = guests?.enabled && guests.relayConnected ? guests.pairingUrl : '';
+  // Until a phone owns the car (fresh install or setup -ResetOwner), the home screen offers the owner setup
+  const ownerSetupUrl = guests?.relayConnected ? guests.ownerSetupUrl || '' : '';
 
   const progressPct =
     state.nowPlaying.durationSec > 0
@@ -351,14 +353,24 @@ export const TvApp: React.FC = () => {
                     </button>
                   </div>
                 </div>
-                {guestQrUrl && (
-                  <div className="tv-guest-qr">
-                    <GuestQr value={guestQrUrl} size={150} className="tv-guest-qr-code" />
+                {ownerSetupUrl ? (
+                  <div className="tv-guest-qr tv-owner-qr">
+                    <GuestQr value={ownerSetupUrl} size={150} className="tv-guest-qr-code" />
                     <div className="tv-guest-qr-text">
-                      <strong>Escolha músicas pelo celular</strong>
-                      <span>Escaneie uma vez — depois conecta sozinho</span>
+                      <strong>Configure o seu celular</strong>
+                      <span>Escaneie com o celular do dono — ele vira o controle do carro</span>
                     </div>
                   </div>
+                ) : (
+                  guestQrUrl && (
+                    <div className="tv-guest-qr">
+                      <GuestQr value={guestQrUrl} size={150} className="tv-guest-qr-code" />
+                      <div className="tv-guest-qr-text">
+                        <strong>Escolha músicas pelo celular</strong>
+                        <span>Escaneie uma vez — depois conecta sozinho</span>
+                      </div>
+                    </div>
+                  )
                 )}
                 <div className="tv-hero-art">
                   {currentArt ? (

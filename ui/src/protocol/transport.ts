@@ -47,6 +47,13 @@ class CardroidTransport {
   private reconnectTimer: number | null = null;
   private isTvHost = false;
 
+  // Owner's full remote on cardroid.leesugano.space: the car is reached through the relay (/guest),
+  // which knows this phone by its HttpOnly device cookie. Nothing is sent before the car admits it.
+  private relayMode = false;
+  private relayReady = false;
+  private relayRetryMs = 1000;
+  private ownDeviceId = '';
+
   private currentStatus: ConnectionStatus = {
     connected: false,
     transport: 'disconnected',
@@ -104,8 +111,138 @@ class CardroidTransport {
       return;
     }
 
-    // 3. Browser Fallback (Dev mode over localhost WebSocket)
+    // 3. Owner phone on the web (cardroid.leesugano.space/controle)
+    if (this.relayMode) {
+      this.connectRelay();
+      const wake = () => {
+        if (document.visibilityState === 'hidden') return;
+        if (!this.ws || this.ws.readyState === WebSocket.CLOSED || this.ws.readyState === WebSocket.CLOSING) {
+          this.relayRetryMs = 1000;
+          if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
+          this.reconnectTimer = null;
+          this.connectRelay();
+        }
+      };
+      document.addEventListener('visibilitychange', wake);
+      window.addEventListener('online', wake);
+      window.addEventListener('pageshow', wake);
+      return;
+    }
+
+    // 4. Browser Fallback (Dev mode over localhost WebSocket)
     this.connectBrowserWebSocket(this.wsUrl);
+  }
+
+  /** Call before init(): this page is the owner's remote served by the relay. */
+  useRelay() {
+    this.relayMode = true;
+  }
+
+  isWebRelay(): boolean {
+    return this.relayMode;
+  }
+
+  /** The device id the car gave this phone (to mark "este celular" in lists). */
+  getOwnDeviceId(): string {
+    return this.ownDeviceId;
+  }
+
+  private connectRelay() {
+    if (this.ws && (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)) return;
+    this.relayReady = false;
+    let ws: WebSocket;
+    try {
+      ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/guest`);
+    } catch {
+      this.scheduleRelayReconnect();
+      return;
+    }
+    this.ws = ws;
+    ws.onopen = () => {
+      this.relayRetryMs = 1000;
+    };
+    ws.onmessage = (ev) => {
+      let msg: ProtocolMessage;
+      try {
+        msg = JSON.parse(String(ev.data)) as ProtocolMessage;
+      } catch {
+        return;
+      }
+      if (!this.handleRelayControl(msg)) this.dispatchMessage(msg);
+    };
+    ws.onclose = () => {
+      if (this.ws !== ws) return;
+      this.ws = null;
+      this.relayReady = false;
+      this.updateStatus({
+        connected: false,
+        transport: 'disconnected',
+        peerName: '',
+        detail: 'Sem internet no celular — tentando de novo...',
+      });
+      this.scheduleRelayReconnect();
+    };
+    ws.onerror = () => {
+      // handled by onclose
+    };
+  }
+
+  private scheduleRelayReconnect() {
+    if (this.reconnectTimer) window.clearTimeout(this.reconnectTimer);
+    const delay = this.relayRetryMs;
+    this.relayRetryMs = Math.min(15000, this.relayRetryMs * 2);
+    this.reconnectTimer = window.setTimeout(() => {
+      this.reconnectTimer = null;
+      this.connectRelay();
+    }, delay);
+  }
+
+  /** Relay/admission messages for the web remote; returns true when consumed. */
+  private handleRelayControl(msg: ProtocolMessage): boolean {
+    const p = msg.payload || {};
+    switch (msg.type) {
+      case 'relay.status':
+        if (p.paired === false) {
+          location.replace('/'); // no device cookie on this browser: the passenger page asks for the QR
+        } else if (!p.hostOnline) {
+          this.relayReady = false;
+          this.updateStatus({
+            connected: false,
+            transport: 'disconnected',
+            peerName: '',
+            detail: 'O carro está desligado ou sem internet agora',
+          });
+        } else if (!this.relayReady) {
+          this.updateStatus({ connected: false, transport: 'disconnected', peerName: '', detail: 'Conectando ao carro...' });
+        }
+        return true;
+      case 'guest.welcome':
+        if (p.role !== 'owner') {
+          location.replace('/'); // a passenger phone (or no longer an owner): simple song page
+          return true;
+        }
+        this.ownDeviceId = String(p.deviceId || '');
+        this.relayReady = true;
+        this.updateStatus({
+          connected: true,
+          transport: 'internet',
+          peerName: 'Cardroid',
+          detail: 'Conectado pela internet',
+        });
+        return true;
+      case 'guest.error': {
+        const code = String(p.code || '');
+        // Removed or left: the passenger page shows why and clears the cookie.
+        // 'unauthorized' only means the car is re-admitting this phone after a restart.
+        if (code === 'revoked' || code === 'left' || code === 'disabled') location.replace('/');
+        return true;
+      }
+      case 'guest.paired':
+      case 'guest.notice':
+        return true;
+      default:
+        return false;
+    }
   }
 
   private connectBrowserWebSocket(url: string) {
@@ -199,6 +336,10 @@ class CardroidTransport {
       window.CardroidNative.sendMessage(json);
       return;
     }
+    if (this.relayMode) {
+      if (this.relayReady && this.ws && this.ws.readyState === WebSocket.OPEN) this.ws.send(json);
+      return;
+    }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(json);
     }
@@ -233,7 +374,8 @@ class CardroidTransport {
   requestThumb(key: string, url?: string) {
     if (!key || this.getCachedThumb(key) || this.pendingThumbs.has(key)) return;
     // On TV Host running inside WebView2 with internet, direct URL is fast; over BT remote, request proxied thumb
-    if (this.isTvHost && url && url.startsWith('http')) {
+    // (the owner's web remote also loads http thumbnails directly instead of through the car's mobile data)
+    if ((this.isTvHost || this.relayMode) && url && url.startsWith('http')) {
       this.thumbCache.set(key, url);
       return;
     }

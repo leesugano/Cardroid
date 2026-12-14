@@ -224,6 +224,49 @@ export const RemoteApp: React.FC = () => {
     return state.nowPlaying.thumbKey ? transport.getCachedThumb(state.nowPlaying.thumbKey) : null;
   }, [state.nowPlaying.thumbKey, thumbTick]);
 
+  // Smooth progress between snapshots (the car only sends position changes every few seconds to web phones)
+  const [posBase, setPosBase] = useState({ pos: 0, at: Date.now() });
+  const [posTick, setPosTick] = useState(0);
+  useEffect(() => {
+    setPosBase({ pos: state.nowPlaying.positionSec, at: Date.now() });
+  }, [state.nowPlaying.positionSec, state.nowPlaying.videoId, state.nowPlaying.isPlaying]);
+  useEffect(() => {
+    if (!state.nowPlaying.isPlaying || !conn.connected) return;
+    const id = window.setInterval(() => setPosTick((t) => t + 1), 1000);
+    return () => window.clearInterval(id);
+  }, [state.nowPlaying.isPlaying, conn.connected]);
+  // Car unreachable: freeze where we last knew it was (resynced by the next snapshot)
+  const [frozenPos, setFrozenPos] = useState<number | null>(null);
+  useEffect(() => {
+    if (conn.connected) setFrozenPos(null);
+  }, [conn.connected]);
+  const livePositionSec = useMemo(() => {
+    void posTick;
+    const np = state.nowPlaying;
+    if (!np.isPlaying) return np.positionSec;
+    if (!conn.connected && frozenPos !== null) return frozenPos;
+    const pos = posBase.pos + (Date.now() - posBase.at) / 1000;
+    return np.durationSec > 0 ? Math.min(np.durationSec, pos) : pos;
+  }, [posTick, posBase, state.nowPlaying, conn.connected, frozenPos]);
+  useEffect(() => {
+    if (!conn.connected && frozenPos === null) setFrozenPos(livePositionSec);
+  }, [conn.connected, frozenPos, livePositionSec]);
+
+  const isWeb = transport.isWebRelay();
+  const ownDeviceId = conn.connected ? transport.getOwnDeviceId() : '';
+
+  // Two taps for anything that removes or changes access (first tap arms it for 4s)
+  const confirmThen = (key: string, action: () => void) => {
+    if (guestConfirm === key) {
+      transport.haptic('heavy');
+      action();
+      setGuestConfirm(null);
+    } else {
+      setGuestConfirm(key);
+      window.setTimeout(() => setGuestConfirm((c) => (c === key ? null : c)), 4000);
+    }
+  };
+
   const flashToast = (text: string) => {
     setLocalToast(text);
     window.setTimeout(() => setLocalToast((cur) => (cur === text ? null : cur)), 1900);
@@ -359,6 +402,11 @@ export const RemoteApp: React.FC = () => {
 
   const openConnSheet = () => {
     transport.haptic('light');
+    if (transport.isWebRelay()) {
+      // No Bluetooth on the web: just say how this phone is connected
+      flashToast(conn.connected ? 'Conectado ao carro pela internet' : conn.detail);
+      return;
+    }
     setBtDevices(transport.getPairedBluetoothDevices());
     setShowConnSheet(true);
   };
@@ -402,7 +450,7 @@ export const RemoteApp: React.FC = () => {
 
   const progressPct =
     state.nowPlaying.durationSec > 0
-      ? Math.min(100, (state.nowPlaying.positionSec / state.nowPlaying.durationSec) * 100)
+      ? Math.min(100, (livePositionSec / state.nowPlaying.durationSec) * 100)
       : 0;
 
   return (
@@ -428,6 +476,8 @@ export const RemoteApp: React.FC = () => {
       )}
 
       <div className="remote-root">
+        {isWeb && !conn.connected && <div className="web-conn-banner apple-glass-strong">{conn.detail}</div>}
+
         {/* DYNAMIC ISLAND HEADER */}
         <header className="island-wrap">
           <button
@@ -450,11 +500,17 @@ export const RemoteApp: React.FC = () => {
                 }`}
               />
               <span className="island-title">
-                {conn.connected ? state.system.pcName || conn.peerName : 'Conectar PC'}
+                {conn.connected ? state.system.pcName || conn.peerName : isWeb ? 'Conectando...' : 'Conectar PC'}
               </span>
             </div>
             <span className="island-badge tabular">
-              {conn.connected ? (conn.transport === 'bluetooth' ? 'BT' : 'USB') : clock}
+              {conn.connected
+                ? conn.transport === 'bluetooth'
+                  ? 'BT'
+                  : conn.transport === 'internet'
+                    ? 'WEB'
+                    : 'USB'
+                : clock}
             </span>
           </button>
 
@@ -779,7 +835,7 @@ export const RemoteApp: React.FC = () => {
                             marginTop: 5,
                           }}
                         >
-                          <span>{fmtTime(state.nowPlaying.positionSec)}</span>
+                          <span>{fmtTime(livePositionSec)}</span>
                           <span>{fmtTime(state.nowPlaying.durationSec)}</span>
                         </div>
                       </div>
@@ -1459,14 +1515,21 @@ export const RemoteApp: React.FC = () => {
 
               {/* Conexão & Áudio Bluetooth */}
               <div className="settings-group apple-glass">
-                <span className="settings-group-title">Bluetooth & Conexão</span>
-                <button className="settings-row-btn pressable" onClick={openConnSheet}>
-                  <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <IconBluetooth size={18} />
-                    <span>{conn.connected ? `${conn.peerName} (${conn.transport.toUpperCase()})` : 'Selecionar PC Bluetooth'}</span>
-                  </span>
-                  <span className="section-sub">Trocar</span>
-                </button>
+                <span className="settings-group-title">{isWeb ? 'Conexão & Áudio' : 'Bluetooth & Conexão'}</span>
+                {isWeb ? (
+                  <div className="settings-row-btn">
+                    <span>{conn.connected ? 'Conectado pela internet' : conn.detail}</span>
+                    <span className="section-sub">cardroid.leesugano.space</span>
+                  </div>
+                ) : (
+                  <button className="settings-row-btn pressable" onClick={openConnSheet}>
+                    <span style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <IconBluetooth size={18} />
+                      <span>{conn.connected ? `${conn.peerName} (${conn.transport.toUpperCase()})` : 'Selecionar PC Bluetooth'}</span>
+                    </span>
+                    <span className="section-sub">Trocar</span>
+                  </button>
+                )}
                 <button
                   className="settings-row-btn pressable"
                   onClick={() => {
@@ -1483,7 +1546,7 @@ export const RemoteApp: React.FC = () => {
               {state.guests && (
                 <div className="settings-group apple-glass">
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                    <span className="settings-group-title">Celulares dos Passageiros</span>
+                    <span className="settings-group-title">Celulares do Carro</span>
                     <span
                       className="pill-btn subtle tabular"
                       style={{
@@ -1543,27 +1606,37 @@ export const RemoteApp: React.FC = () => {
                       ) : (
                         state.guests.devices.map((d) => {
                           const key = `revoke:${d.id}`;
+                          const ownerKey = `owner:${d.id}`;
+                          const isSelf = d.id === ownDeviceId;
                           return (
                             <div key={d.id} className="settings-row-btn" style={{ gap: 10 }}>
                               <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
                                 <span className={`status-dot ${d.online ? 'usb' : ''}`} style={d.online ? undefined : { background: 'var(--label-secondary)', boxShadow: 'none', opacity: 0.6 }} />
                                 <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
+                                {d.isOwner && <span className="guest-owner-badge">Dono</span>}
+                                {isSelf && <span className="section-sub">este</span>}
                               </span>
-                              <button
-                                className="pill-btn danger pressable"
-                                onClick={() => {
-                                  if (guestConfirm === key) {
-                                    transport.haptic('heavy');
-                                    transport.send('guests.revoke', { deviceId: d.id });
-                                    setGuestConfirm(null);
-                                  } else {
-                                    setGuestConfirm(key);
-                                    window.setTimeout(() => setGuestConfirm((c) => (c === key ? null : c)), 4000);
-                                  }
-                                }}
-                              >
-                                {guestConfirm === key ? 'Confirmar?' : 'Remover'}
-                              </button>
+                              {/* Your own phone has no buttons here, so you can never lock yourself out */}
+                              {!isSelf && (
+                                <span style={{ display: 'flex', gap: 6, flexShrink: 0 }}>
+                                  <button
+                                    className="pill-btn subtle pressable"
+                                    onClick={() =>
+                                      confirmThen(ownerKey, () =>
+                                        transport.send('guests.setOwner', { deviceId: d.id, owner: !d.isOwner })
+                                      )
+                                    }
+                                  >
+                                    {guestConfirm === ownerKey ? 'Confirmar?' : d.isOwner ? 'Tirar dono' : 'Tornar dono'}
+                                  </button>
+                                  <button
+                                    className="pill-btn danger pressable"
+                                    onClick={() => confirmThen(key, () => transport.send('guests.revoke', { deviceId: d.id }))}
+                                  >
+                                    {guestConfirm === key ? 'Confirmar?' : 'Remover'}
+                                  </button>
+                                </span>
+                              )}
                             </div>
                           );
                         })
@@ -1588,7 +1661,7 @@ export const RemoteApp: React.FC = () => {
                         </button>
                         <button
                           className="settings-row-btn pressable"
-                          disabled={state.guests.devices.length === 0}
+                          disabled={!state.guests.devices.some((d) => !d.isOwner)}
                           style={guestConfirm === 'revokeAll' ? { background: 'var(--apple-red)', color: '#fff', borderColor: 'transparent' } : undefined}
                           onClick={() => {
                             if (guestConfirm === 'revokeAll') {
@@ -1601,7 +1674,7 @@ export const RemoteApp: React.FC = () => {
                             }
                           }}
                         >
-                          <span>{guestConfirm === 'revokeAll' ? 'Confirmar?' : 'Remover todos'}</span>
+                          <span>{guestConfirm === 'revokeAll' ? 'Confirmar?' : 'Remover passageiros'}</span>
                         </button>
                       </div>
                       <div style={{ fontSize: 12, color: 'var(--label-secondary)', lineHeight: 1.45 }}>
@@ -1658,7 +1731,8 @@ export const RemoteApp: React.FC = () => {
                 </div>
 
                 <div style={{ fontSize: 12.5, color: 'var(--label-secondary)', lineHeight: 1.35 }}>
-                  {state.ota?.detail || 'GitHub Releases → CHUWI → MI 8 Lite via Bluetooth'}
+                  {state.ota?.detail ||
+                    (isWeb ? 'GitHub Releases → CHUWI (o carro baixa e reinicia sozinho)' : 'GitHub Releases → CHUWI → MI 8 Lite via Bluetooth')}
                 </div>
 
                 {(state.ota?.status === 'downloading' ||
@@ -1704,7 +1778,12 @@ export const RemoteApp: React.FC = () => {
                   </div>
                 )}
 
-                {editingRepo ? (
+                {isWeb ? (
+                  // Where updates come from can only be changed on the CHUWI itself (never over the internet)
+                  <div className="settings-row-btn">
+                    <span style={{ fontSize: 13 }}>GitHub: {state.ota?.githubRepo || 'Não configurado'}</span>
+                  </div>
+                ) : editingRepo ? (
                   <div className="search-bar apple-glass" style={{ padding: '4px 8px 4px 12px' }}>
                     <input
                       type="text"
@@ -1764,10 +1843,12 @@ export const RemoteApp: React.FC = () => {
                   )}
                 </div>
 
-                <div style={{ fontSize: 11.5, color: 'var(--label-tertiary)' }}>
-                  Celular: UI v{state.ota?.currentRemoteUiVersion || '1.0.0'} · APK #{state.ota?.currentRemoteApkCode || 1}{' '}
-                  {state.ota?.remoteDeviceOwner ? '· Kiosk OTA Silencioso OK' : ''}
-                </div>
+                {!isWeb && (
+                  <div style={{ fontSize: 11.5, color: 'var(--label-tertiary)' }}>
+                    Celular: UI v{state.ota?.currentRemoteUiVersion || '1.0.0'} · APK #{state.ota?.currentRemoteApkCode || 1}{' '}
+                    {state.ota?.remoteDeviceOwner ? '· Kiosk OTA Silencioso OK' : ''}
+                  </div>
+                )}
               </div>
 
               {/* Energia do PC */}

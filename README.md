@@ -2,7 +2,8 @@
 
 Sistema completo pensado sob medida para:
 - **Tela 14" do Carro (`2160 × 1440`, 3:2):** CHUWI GemiBook Pro 14 (Intel Celeron N5100, 8 GB RAM, SSD 256 GB, Wi-Fi 6 / Bluetooth 5 AX201) rodando **Windows 10/11 enxuto** com **PlayReady Full HD** para streaming.
-- **Controle Dedicado Vertical (`1080 × 2280`):** Xiaomi **MI 8 Lite** (`platina`, Android 10) em base de carregamento, conectado **100% via Bluetooth Classic (RFCOMM)** — sem precisar de Wi-Fi nem chip no celular!
+- **Controle pelo celular do dono (web):** `https://cardroid.leesugano.space/controle` — o controle completo em qualquer celular, pela internet, sem instalar app (escaneia o QR uma vez só).
+- *(Opcional)* **Controle Dedicado Vertical (`1080 × 2280`):** Xiaomi **MI 8 Lite** (`platina`, Android 10) via **Bluetooth Classic (RFCOMM)** — continua funcionando, mas não é mais necessário.
 
 ---
 
@@ -59,9 +60,25 @@ Sistema completo pensado sob medida para:
 
 ---
 
+## Controle pelo celular do dono (sem o MI 8 Lite)
+
+O seu próprio celular vira o controle completo do carro (mídia, fila, volume, streaming, jogos, energia, teclado/mouse remoto e **atualização do sistema**) em `https://cardroid.leesugano.space/controle`, pela internet do CHUWI.
+
+1. **Instalar o CardroidHost no CHUWI sem cabo e sem MI 8 Lite:**
+   ```powershell
+   .\scripts\setup-chuwi-carpc.ps1 -EnableAutoStart -InstallLatest -RelaySecret (Get-Content .\relay-secret.local.txt)
+   ```
+   *(Baixa a última release do GitHub, confere o SHA-256, instala em `C:\Cardroid\Host` e abre o programa.)*
+2. Enquanto nenhum celular é dono, a tela inicial do carro mostra o QR **"Configure o seu celular"**. Escaneie com o **seu** celular, digite o nome e toque em **Configurar** → ele abre o controle e conecta sozinho nas próximas viagens (cookie `HttpOnly` de 400 dias). O QR some assim que existe um dono e o código usado é trocado.
+3. **Mais de um dono:** em *Carro → Celulares do Carro*, toque em **Tornar dono** num celular que já entrou como passageiro (o carro sempre mantém pelo menos um dono).
+4. **Atualizar o carro pelo celular:** *Carro → Atualização de Software* → **Buscar atualização** → **Atualizar agora**. O repositório de atualização só pode ser trocado no próprio CHUWI (não pela internet).
+5. **Perdeu o celular do dono?** No CHUWI: `.\scripts\setup-chuwi-carpc.ps1 -ResetOwner` — ninguém mais é dono e o QR de configuração volta para a tela do carro. Para tirar também o acesso daquele celular, depois use **Remover** na lista.
+
+> O celular do dono controla o PC do carro inteiro (inclusive teclado e mouse remotos): mantenha ele com bloqueio de tela.
+
 ## Celulares dos passageiros (cardroid.leesugano.space)
 
-Qualquer pessoa no carro pode buscar músicas, karaokês e vídeos e colocar na fila **pelo próprio celular**, sem instalar nada. O MI 8 Lite continua sendo o controle principal (volume, play/pause, streaming, jogos, energia).
+Qualquer pessoa no carro pode buscar músicas, karaokês e vídeos e colocar na fila **pelo próprio celular**, sem instalar nada. O controle completo fica só nos celulares de dono (acima).
 
 **Como funciona**
 
@@ -72,13 +89,13 @@ celular do passageiro ──wss /guest──►  relay (Coolify/Eden)  ◄──
 - O CHUWI está na internet do celular (CGNAT), então ninguém consegue chegar nele direto: é ele que **disca para fora** até o relay, autenticado com uma chave (`RelaySecret` no CHUWI = `HOST_SECRET` no Coolify).
 - **Escaneia uma vez só:** o QR code (tela inicial do carro, tela do karaokê ou *Carro → Celulares dos Passageiros* no MI 8 Lite) leva a `https://cardroid.leesugano.space/#p=CÓDIGO`. O passageiro digita o nome e o carro entrega uma **chave própria daquele celular**, guardada como cookie `HttpOnly` de 400 dias (renovado a cada visita). Nas próximas viagens basta abrir o site: ele entra sozinho.
 - **Segurança:** o CHUWI guarda só o *hash* SHA-256 de cada chave; o código do QR viaja no `#` da URL (não aparece em logs); passageiros só podem *buscar, adicionar à fila e remover o que eles mesmos adicionaram* — o relay e o CHUWI aplicam essa lista, cada um do seu lado. Limites de taxa, no máximo 15 pedidos pendentes por pessoa e 8 tentativas de pareamento a cada 10 min por IP.
-- **Controle do motorista** (MI 8 Lite → *Carro → Celulares dos Passageiros*): ligar/desligar o acesso, mostrar o QR, **remover um celular**, **remover todos** ou gerar **novo QR code** (bloqueia o QR antigo sem desconectar quem já entrou). O passageiro também pode tocar em *Sair deste carro*.
+- **Controle do motorista** (celular do dono ou MI 8 Lite → *Carro → Celulares do Carro*): ligar/desligar o acesso, mostrar o QR, **remover um celular**, **remover passageiros** (os donos ficam) ou gerar **novo QR code** (bloqueia o QR antigo sem desconectar quem já entrou). O passageiro também pode tocar em *Sair deste carro*.
 
 **Configuração (uma vez)**
 
 1. Coolify (Eden): aplicação Dockerfile, *Base Directory* `/`, *Dockerfile* `/relay/Dockerfile`, porta `3000`, domínio `https://cardroid.leesugano.space`, variável `HOST_SECRET` (≥ 24 caracteres, aleatória).
 2. CHUWI: `.\scripts\setup-chuwi-carpc.ps1 -RelaySecret "<a mesma chave>"` (grava em `%LOCALAPPDATA%\Cardroid\config.json`) e abra o CardroidHost.
-3. Pronto: o status aparece em *Carro → Celulares dos Passageiros* e o QR surge na tela do carro quando ele está online.
+3. Pronto: o status aparece em *Carro → Celulares do Carro* e o QR surge na tela do carro quando ele está online.
 
-**Desenvolvimento:** `cd relay && npm test` (testes ponta a ponta do relay); `cd ui && npm run dev:guest` com `HOST_SECRET=... node relay/server.mjs` rodando na porta 3000.
+**Desenvolvimento:** `cd relay && npm test` (testes ponta a ponta do relay); `cd ui && npm run dev:guest` com `HOST_SECRET=... node relay/server.mjs` rodando na porta 3000 (`/` = passageiros, `/controle` = controle do dono).
 

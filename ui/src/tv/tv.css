@@ -853,3 +853,6 @@
   padding: 6px;
   border-radius: 12px;
 }
+.tv-owner-qr .tv-guest-qr-text strong {
+  color: var(--apple-blue, #0a84ff);
+}

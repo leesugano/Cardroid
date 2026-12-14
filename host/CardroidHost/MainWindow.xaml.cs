@@ -515,6 +515,7 @@ public partial class MainWindow : Window
             case "guests.rotateCode":
             case "guests.revoke":
             case "guests.revokeAll":
+            case "guests.setOwner":
                 await HandleGuestAdminCommandAsync(msg.Type, p);
                 break;
         }

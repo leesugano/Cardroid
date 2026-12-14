@@ -6,9 +6,15 @@ namespace CardroidHost.Services;
 /// <summary>
 /// Passenger phones pair ONCE: the QR code on the car screen carries a pairing code, the phone trades it
 /// for its own random device token (kept by the relay as a long-lived HttpOnly cookie) and from then on
-/// reconnects by itself. Each phone can be revoked individually from the MI 8 Lite; rotating the
-/// pairing code stops new pairings without logging anyone out.
+/// reconnects by itself. Each phone can be revoked individually; rotating the pairing code stops new
+/// pairings without logging anyone out.
+///
+/// Owner phones (IsOwner) get the full remote control over the internet. The first one pairs with a
+/// separate one-time code that the car screen shows only while there is no owner yet; more owners are
+/// promoted by an existing owner. setup-chuwi-carpc.ps1 -ResetOwner brings the setup QR back.
 /// </summary>
+public enum PairOutcome { Ok, BadCode, GuestsDisabled }
+
 public sealed class GuestAccessService
 {
     private const string CodeAlphabet = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"; // no 0/O, 1/I/L
@@ -22,11 +28,18 @@ public sealed class GuestAccessService
     public GuestAccessService(ConfigService config)
     {
         _config = config;
+        bool dirty = false;
         if (string.IsNullOrWhiteSpace(_config.Current.GuestPairingCode))
         {
             _config.Current.GuestPairingCode = NewPairingCode();
-            _config.Save();
+            dirty = true;
         }
+        if (string.IsNullOrWhiteSpace(_config.Current.OwnerPairingCode))
+        {
+            _config.Current.OwnerPairingCode = NewPairingCode();
+            dirty = true;
+        }
+        if (dirty) _config.Save();
     }
 
     public bool Enabled => _config.Current.GuestAccessEnabled;
@@ -37,33 +50,59 @@ public sealed class GuestAccessService
 
     public IReadOnlyList<GuestDevice> Devices => _config.Current.GuestDevices;
 
-    public (GuestDevice Device, string Token)? TryPair(string code, string rawName)
-    {
-        var expected = Encoding.UTF8.GetBytes(_config.Current.GuestPairingCode);
-        var presented = Encoding.UTF8.GetBytes((code ?? "").Trim().ToUpperInvariant());
-        if (expected.Length == 0 || !CryptographicOperations.FixedTimeEquals(expected, presented))
-            return null;
+    public bool HasOwner => _config.Current.GuestDevices.Any(d => d.IsOwner);
 
-        var token = Base64Url(RandomNumberGenerator.GetBytes(32));
-        var device = new GuestDevice
+    // Only while nobody owns the car yet; the code is single-use (rotated the moment an owner pairs).
+    public string OwnerSetupUrl => HasOwner || string.IsNullOrEmpty(PublicUrl)
+        ? ""
+        : $"{PublicUrl}/#o={_config.Current.OwnerPairingCode}";
+
+    public bool IsOwnerDevice(string deviceId) => _config.Current.GuestDevices.Any(d => d.Id == deviceId && d.IsOwner);
+
+    public PairOutcome TryPair(string code, string rawName, bool allowGuests, out GuestDevice? device, out string token)
+    {
+        device = null;
+        token = "";
+        var presented = Encoding.UTF8.GetBytes((code ?? "").Trim().ToUpperInvariant());
+        bool ownerMatch = !HasOwner && CodeMatches(_config.Current.OwnerPairingCode, presented);
+        bool guestMatch = CodeMatches(_config.Current.GuestPairingCode, presented);
+        if (!ownerMatch && !guestMatch) return PairOutcome.BadCode;
+        if (!ownerMatch && !allowGuests) return PairOutcome.GuestsDisabled;
+
+        token = Base64Url(RandomNumberGenerator.GetBytes(32));
+        device = new GuestDevice
         {
             Id = Convert.ToHexString(RandomNumberGenerator.GetBytes(6)).ToLowerInvariant(),
             Name = CleanName(rawName),
             TokenHash = HashToken(token),
             CreatedUtc = DateTime.UtcNow,
-            LastSeenUtc = DateTime.UtcNow
+            LastSeenUtc = DateTime.UtcNow,
+            IsOwner = ownerMatch
         };
+        if (ownerMatch) _config.Current.OwnerPairingCode = NewPairingCode();
 
         var list = _config.Current.GuestDevices;
         list.Add(device);
         if (list.Count > MaxDevices)
         {
-            // Forget the phones that have been away the longest
-            foreach (var old in list.OrderBy(d => d.LastSeenUtc).Take(list.Count - MaxDevices).ToList())
+            // Forget the passengers that have been away the longest (owners are never dropped)
+            foreach (var old in list.Where(d => !d.IsOwner).OrderBy(d => d.LastSeenUtc).Take(list.Count - MaxDevices).ToList())
                 list.Remove(old);
         }
         _config.Save();
-        return (device, token);
+        return PairOutcome.Ok;
+    }
+
+    /// <summary>Promotes a passenger phone to owner or back. The last owner cannot be demoted (no lock-out).</summary>
+    public string SetOwner(string deviceId, bool owner)
+    {
+        var device = _config.Current.GuestDevices.FirstOrDefault(d => d.Id == deviceId);
+        if (device == null) return "not_found";
+        if (device.IsOwner == owner) return "ok";
+        if (!owner && _config.Current.GuestDevices.Count(d => d.IsOwner) <= 1) return "last_owner";
+        device.IsOwner = owner;
+        _config.Save();
+        return "ok";
     }
 
     public GuestDevice? Authenticate(string token)
@@ -98,9 +137,10 @@ public sealed class GuestAccessService
         return removed > 0;
     }
 
-    public void RevokeAll()
+    /// <summary>Removes every passenger phone; owner phones stay.</summary>
+    public void RevokeAllGuests()
     {
-        _config.Current.GuestDevices.Clear();
+        _config.Current.GuestDevices.RemoveAll(d => !d.IsOwner);
         _config.Save();
     }
 
@@ -152,6 +192,12 @@ public sealed class GuestAccessService
         for (int i = 0; i < chars.Length; i++)
             chars[i] = CodeAlphabet[RandomNumberGenerator.GetInt32(CodeAlphabet.Length)];
         return new string(chars);
+    }
+
+    private static bool CodeMatches(string? expected, byte[] presented)
+    {
+        var e = Encoding.UTF8.GetBytes(expected ?? "");
+        return e.Length > 0 && CryptographicOperations.FixedTimeEquals(e, presented);
     }
 
     private static string HashToken(string token) =>

@@ -7,6 +7,11 @@
 //
 //   phone ──wss /guest──►  relay  ◄──wss /host── CHUWI (CardroidHost)
 //
+// Two kinds of phones use /guest. Passengers may only search and queue songs (GUEST_TYPES_AUTHORIZED).
+// Owner phones (the car decides, via relay.auth role "owner") are the full remote control over the
+// internet: any command type reaches the car, which applies its own checks, and they receive the car's
+// full broadcasts (relay.broadcast to "owners"). The full remote page lives at /controle.
+//
 // Guest identity: after pairing once (QR code), the phone gets a random device token that the relay
 // stores as an HttpOnly first-party cookie (400 days, renewed on every visit). Server-set cookies are
 // not wiped by Safari's 7-day script-storage cap, so "scan once" also holds on iPhones.
@@ -39,6 +44,8 @@ const GUEST_MAX_PAYLOAD = 16 * 1024;
 const HOST_MAX_PAYLOAD = 4 * 1024 * 1024;
 const BUCKET_SIZE = 20; // burst of guest messages
 const BUCKET_REFILL_PER_SEC = 6;
+const OWNER_BUCKET_SIZE = 80; // the owner's touchpad and volume slider send bursts
+const OWNER_BUCKET_REFILL_PER_SEC = 40;
 const PAIR_ATTEMPTS_PER_WINDOW = 8;
 const PAIR_WINDOW_MS = 10 * 60 * 1000;
 const HEARTBEAT_MS = 25_000;
@@ -47,6 +54,8 @@ const SLOW_CLIENT_BYTES = 1024 * 1024;
 // What a guest may ask the car. The car enforces the same list (and ownership rules) on its side.
 const GUEST_TYPES_AUTHORIZED = new Set(['state.request', 'youtube.search', 'queue.add', 'queue.remove', 'guest.leave', 'ping']);
 const GUEST_TYPES_UNAUTHORIZED = new Set(['guest.pair']);
+// Owners may send any well-formed type except the relay's own control messages.
+const OWNER_TYPE_RE = /^[a-z][A-Za-z0-9._-]{0,47}$/;
 
 const log = (...args) => console.log(new Date().toISOString(), ...args);
 
@@ -56,7 +65,7 @@ if (HOST_SECRET.length < 24) {
 
 /** @type {import('ws').WebSocket | null} */
 let host = null;
-/** @type {Map<string, {ws: import('ws').WebSocket, sid: string, ip: string, token: string, authorized: boolean, deviceId: string, tokens: number, refillTs: number, strikes: number}>} */
+/** @type {Map<string, {ws: import('ws').WebSocket, sid: string, ip: string, token: string, authorized: boolean, owner: boolean, deviceId: string, tokens: number, refillTs: number, strikes: number}>} */
 const guests = new Map();
 /** @type {Map<string, {count: number, resetAt: number}>} */
 const pairAttempts = new Map();
@@ -137,18 +146,26 @@ function sendHost(obj) {
   if (host) sendJson(host, obj);
 }
 
-function hostStatusMessage() {
-  return JSON.stringify({ type: 'relay.status', payload: { hostOnline: Boolean(host) } });
+// `paired` tells a page whether this browser carries a device cookie at all (no cookie → scan the QR).
+function hostStatusMessage(g) {
+  return JSON.stringify({ type: 'relay.status', payload: { hostOnline: Boolean(host), paired: Boolean(g.token) } });
 }
 
 function broadcastHostStatus() {
-  const line = hostStatusMessage();
-  for (const g of guests.values()) sendJson(g.ws, line);
+  for (const g of guests.values()) sendJson(g.ws, hostStatusMessage(g));
+}
+
+function deauthorize(g) {
+  g.authorized = false;
+  g.owner = false;
+  g.deviceId = '';
 }
 
 function takeToken(g) {
   const now = Date.now();
-  g.tokens = Math.min(BUCKET_SIZE, g.tokens + ((now - g.refillTs) / 1000) * BUCKET_REFILL_PER_SEC);
+  const size = g.owner ? OWNER_BUCKET_SIZE : BUCKET_SIZE;
+  const refill = g.owner ? OWNER_BUCKET_REFILL_PER_SEC : BUCKET_REFILL_PER_SEC;
+  g.tokens = Math.min(size, g.tokens + ((now - g.refillTs) / 1000) * refill);
   g.refillTs = now;
   if (g.tokens < 1) return false;
   g.tokens -= 1;
@@ -196,8 +213,7 @@ hostWss.on('connection', (ws, req) => {
 
   // Every phone must be re-admitted by the car after a reconnect (it may have revoked someone meanwhile).
   for (const g of guests.values()) {
-    g.authorized = false;
-    g.deviceId = '';
+    deauthorize(g);
     announceGuestToHost(g);
   }
   broadcastHostStatus();
@@ -214,10 +230,7 @@ hostWss.on('connection', (ws, req) => {
     if (host !== ws) return;
     host = null;
     log('car disconnected');
-    for (const g of guests.values()) {
-      g.authorized = false;
-      g.deviceId = '';
-    }
+    for (const g of guests.values()) deauthorize(g);
     broadcastHostStatus();
   });
 });
@@ -242,6 +255,7 @@ function handleHostMessage(text) {
       const g = guests.get(String(p.sid || ''));
       if (g) {
         g.authorized = true;
+        g.owner = p.role === 'owner';
         g.deviceId = String(p.deviceId || '');
       }
       break;
@@ -249,10 +263,12 @@ function handleHostMessage(text) {
     case 'relay.kick': {
       const line = p.msg ? JSON.stringify(p.msg) : null;
       for (const g of guests.values()) {
-        const hit = p.all === true || (p.deviceId && g.deviceId === p.deviceId) || (p.sid && g.sid === p.sid);
+        const hit =
+          (p.all === true && !(p.keepOwners === true && g.owner)) ||
+          (p.deviceId && g.deviceId === p.deviceId) ||
+          (p.sid && g.sid === p.sid);
         if (!hit) continue;
-        g.authorized = false;
-        g.deviceId = '';
+        deauthorize(g);
         if (line) sendJson(g.ws, line);
       }
       break;
@@ -260,7 +276,9 @@ function handleHostMessage(text) {
     case 'relay.broadcast': {
       if (!p.msg) break;
       const line = JSON.stringify(p.msg);
-      for (const g of guests.values()) if (g.authorized) sendJson(g.ws, line);
+      // Passengers get the guest view of the state; owners get everything the car's own remotes get.
+      const toOwners = p.to === 'owners';
+      for (const g of guests.values()) if (g.authorized && g.owner === toOwners) sendJson(g.ws, line);
       break;
     }
     default:
@@ -282,6 +300,7 @@ guestWss.on('connection', (ws, req, ctx) => {
     ip: ctx.ip,
     token: ctx.token,
     authorized: false,
+    owner: false,
     deviceId: '',
     tokens: BUCKET_SIZE,
     refillTs: Date.now(),
@@ -290,7 +309,7 @@ guestWss.on('connection', (ws, req, ctx) => {
   guests.set(sid, g);
   ws.isAlive = true;
 
-  sendJson(ws, hostStatusMessage());
+  sendJson(ws, hostStatusMessage(g));
   announceGuestToHost(g);
 
   ws.on('pong', () => {
@@ -320,7 +339,11 @@ function onGuestMessage(g, data, isBinary) {
   }
   if (!m || typeof m.type !== 'string') return;
 
-  const allowed = g.authorized ? GUEST_TYPES_AUTHORIZED.has(m.type) : GUEST_TYPES_UNAUTHORIZED.has(m.type);
+  const allowed = !g.authorized
+    ? GUEST_TYPES_UNAUTHORIZED.has(m.type)
+    : g.owner
+      ? OWNER_TYPE_RE.test(m.type) && !m.type.startsWith('relay.')
+      : GUEST_TYPES_AUTHORIZED.has(m.type);
   if (!allowed) {
     if (!g.authorized) sendJson(g.ws, { type: 'guest.error', payload: { code: 'unauthorized' } });
     return;
@@ -330,7 +353,7 @@ function onGuestMessage(g, data, isBinary) {
     return;
   }
   if (!host) {
-    sendJson(g.ws, hostStatusMessage());
+    sendJson(g.ws, hostStatusMessage(g));
     return;
   }
 
@@ -459,6 +482,7 @@ async function serveStatic(req, res, url) {
     return reply(res, 400, securityHeaders(req), '');
   }
   if (pathname === '/' || pathname === '') pathname = '/index.html';
+  if (pathname === '/controle' || pathname === '/controle/') pathname = '/controle.html'; // owner's full remote
 
   let filePath = resolve(PUBLIC_DIR, '.' + pathname);
   if (filePath !== PUBLIC_DIR && !filePath.startsWith(PUBLIC_DIR + sep)) {

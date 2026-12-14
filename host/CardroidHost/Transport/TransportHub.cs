@@ -8,8 +8,9 @@ public sealed class TransportHub : IDisposable
     public WebSocketBridgeServer WebSocket { get; } = new();
 
     /// <summary>
-    /// Passengers' phones via cardroid.leesugano.space. Deliberately NOT wired into CommandReceived:
-    /// guest traffic arrives through its own events and only reaches the car's guest whitelist.
+    /// Phones via cardroid.leesugano.space. Deliberately NOT wired into CommandReceived: relay traffic
+    /// arrives through its own events (MainWindow.Guests.cs), which checks who the phone is first —
+    /// passengers only reach the guest whitelist, owner phones reach the full command handler.
     /// </summary>
     public CloudRelayClient Relay { get; } = new();
 
@@ -58,16 +59,19 @@ public sealed class TransportHub : IDisposable
             Payload = payload
         });
 
-        // Phones only get the guest view of the state (never OTA chunks, thumbnails, games or pairing info)
-        var relayTask = type == "state.snapshot" && payload is CardroidState state
+        // Passengers only get the guest view of the state (never OTA chunks, thumbnails, games or pairing info);
+        // owner phones are full remotes and get the same broadcasts as the MI 8 Lite.
+        var guestTask = type == "state.snapshot" && payload is CardroidState state
             ? Relay.BroadcastGuestStateAsync(state)
             : Task.CompletedTask;
+        var ownerTask = Relay.BroadcastToOwnersAsync(type, payload, id);
 
         LocalUiOutbound?.Invoke(line);
         await Task.WhenAll(
             Bluetooth.SendLineAsync(line),
             WebSocket.BroadcastAsync(line),
-            relayTask
+            guestTask,
+            ownerTask
         );
     }
 

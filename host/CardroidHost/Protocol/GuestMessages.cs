@@ -8,9 +8,10 @@ public sealed class GuestDeviceInfo
     public long CreatedUtc { get; set; }
     public long LastSeenUtc { get; set; }
     public bool Online { get; set; }
+    public bool IsOwner { get; set; }
 }
 
-/// <summary>Guest access status for the MI 8 Lite and the TV shell (never sent to guests).</summary>
+/// <summary>Guest access status for trusted controls (owner phones, MI 8 Lite) and the TV shell (never sent to guests).</summary>
 public sealed class GuestAccessState
 {
     public bool Enabled { get; set; } = true;
@@ -18,6 +19,8 @@ public sealed class GuestAccessState
     public bool RelayConnected { get; set; }
     public string PublicUrl { get; set; } = "";
     public string PairingUrl { get; set; } = "";
+    /// <summary>Set only while no phone is the owner yet: the car screen shows it as the "set up your phone" QR.</summary>
+    public string OwnerSetupUrl { get; set; } = "";
     public int OnlineCount { get; set; }
     public List<GuestDeviceInfo> Devices { get; set; } = [];
 }

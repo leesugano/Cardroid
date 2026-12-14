@@ -35,6 +35,7 @@ const VIDEO_CHIPS = ['Clipes Oficiais', 'Podcasts', 'Comédia', 'Shows ao Vivo',
 const PAIRED_FLAG = 'cardroid.guest.paired';
 const NAME_KEY = 'cardroid.guest.name';
 const PENDING_CODE_KEY = 'cardroid.guest.pendingCode';
+const PENDING_OWNER_KEY = 'cardroid.guest.pendingOwner'; // the car's one-time "set up the owner's phone" QR
 
 const NOTICE_TEXT: Record<string, string> = {
   added: 'Adicionada à fila do carro!',
@@ -45,10 +46,13 @@ const NOTICE_TEXT: Record<string, string> = {
 
 function readPairingCodeFromUrl(): string | null {
   const params = new URLSearchParams(location.hash.slice(1));
-  const code = (params.get('p') || '').trim().toUpperCase();
+  const ownerCode = (params.get('o') || '').trim().toUpperCase();
+  const code = ownerCode || (params.get('p') || '').trim().toUpperCase();
   if (location.hash) history.replaceState(null, '', location.pathname); // keep the code out of history/bookmarks
   if (/^[A-Z0-9]{6,16}$/.test(code)) {
     sessionStorage.setItem(PENDING_CODE_KEY, code);
+    if (ownerCode) sessionStorage.setItem(PENDING_OWNER_KEY, '1');
+    else sessionStorage.removeItem(PENDING_OWNER_KEY);
     return code;
   }
   return sessionStorage.getItem(PENDING_CODE_KEY);
@@ -90,6 +94,7 @@ const Thumb: React.FC<{ src: string; video?: boolean }> = ({ src, video }) => {
 
 export const GuestApp: React.FC = () => {
   const [pendingCode, setPendingCode] = useState<string | null>(() => readPairingCodeFromUrl());
+  const ownerSetup = Boolean(pendingCode) && sessionStorage.getItem(PENDING_OWNER_KEY) === '1';
   const [nameInput, setNameInput] = useState(() => storageGet(NAME_KEY) || '');
   const [nameConfirmed, setNameConfirmed] = useState(false);
   const pairSentRef = useRef(false);
@@ -122,6 +127,7 @@ export const GuestApp: React.FC = () => {
 
   const forgetPendingCode = () => {
     sessionStorage.removeItem(PENDING_CODE_KEY);
+    sessionStorage.removeItem(PENDING_OWNER_KEY);
     setPendingCode(null);
     setNameConfirmed(false);
     pairSentRef.current = false;
@@ -145,6 +151,13 @@ export const GuestApp: React.FC = () => {
           break;
 
         case 'guest.welcome':
+          if (p.role === 'owner') {
+            // The owner's phone gets the full remote control instead of this song page
+            storageSet(PAIRED_FLAG, '1');
+            forgetPendingCode();
+            location.replace('/controle');
+            break;
+          }
           setAdmitted({ deviceId: String(p.deviceId || ''), name: String(p.name || '') });
           storageSet(PAIRED_FLAG, '1');
           setProblem(null);
@@ -322,11 +335,23 @@ export const GuestApp: React.FC = () => {
             setNameConfirmed(true);
           }}
         >
-          <h1 className="guest-title">Entrar no Cardroid</h1>
-          <p className="guest-text">
-            Escolha músicas e karaokês direto do seu celular. Você só precisa fazer isso uma vez neste
-            aparelho.
-          </p>
+          {ownerSetup ? (
+            <>
+              <h1 className="guest-title">Configurar o seu celular</h1>
+              <p className="guest-text">
+                Este celular vai virar o controle completo do Cardroid, pela internet. Faça isso só no{' '}
+                <strong>seu</strong> celular — depois ele conecta sozinho em todas as viagens.
+              </p>
+            </>
+          ) : (
+            <>
+              <h1 className="guest-title">Entrar no Cardroid</h1>
+              <p className="guest-text">
+                Escolha músicas e karaokês direto do seu celular. Você só precisa fazer isso uma vez neste
+                aparelho.
+              </p>
+            </>
+          )}
           <label className="guest-label" htmlFor="guest-name">
             Seu nome (aparece na fila)
           </label>
@@ -341,7 +366,7 @@ export const GuestApp: React.FC = () => {
           />
           {problem && <p className="guest-problem">{problem}</p>}
           <button type="submit" className="guest-primary pressable" disabled={!nameInput.trim()}>
-            Entrar
+            {ownerSetup ? 'Configurar' : 'Entrar'}
           </button>
         </form>
       );

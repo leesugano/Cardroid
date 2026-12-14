@@ -141,6 +141,8 @@ export interface GuestDeviceInfo {
   createdUtc: number;
   lastSeenUtc: number;
   online: boolean;
+  /** Owner phones are full remotes over the internet. */
+  isOwner?: boolean;
 }
 
 export interface GuestAccessState {
@@ -149,6 +151,8 @@ export interface GuestAccessState {
   relayConnected: boolean;
   publicUrl: string;
   pairingUrl: string;
+  /** Only while no phone owns the car yet: the car screen shows it as the setup QR. */
+  ownerSetupUrl?: string;
   onlineCount: number;
   devices: GuestDeviceInfo[];
 }
@@ -203,7 +207,7 @@ export interface PairedBluetoothDevice {
 
 export interface ConnectionStatus {
   connected: boolean;
-  transport: 'bluetooth' | 'usb' | 'webview2' | 'disconnected';
+  transport: 'bluetooth' | 'usb' | 'webview2' | 'internet' | 'disconnected';
   peerName: string;
   detail: string;
   kioskActive?: boolean;
