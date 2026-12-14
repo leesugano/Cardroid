@@ -115,6 +115,7 @@ public partial class MainWindow : Window
 
         await InitializeWebViewsAsync();
         await RefreshSystemStatusAsync(broadcast: false);
+        InitializeGuestAccess();
         await _hub.StartAsync();
 
         _mediaPollTimer.Start();
@@ -509,6 +510,13 @@ public partial class MainWindow : Window
             case "ota.pushLocalUi":
                 _ = _ota.PushLocalUiZipAsync(GetString(p, "zipPath"), GetString(p, "version", "1.0.1"));
                 break;
+
+            case "guests.setEnabled":
+            case "guests.rotateCode":
+            case "guests.revoke":
+            case "guests.revokeAll":
+                await HandleGuestAdminCommandAsync(msg.Type, p);
+                break;
         }
     }
 
@@ -627,11 +635,16 @@ public partial class MainWindow : Window
         if (!string.IsNullOrWhiteSpace(item.ThumbUrl))
             _youtube.RegisterThumbUrl(item.ThumbKey, item.ThumbUrl);
 
+        await EnqueueAsync(channel, item, GetBool(p, "playNow"), allowAutoStart: true, toastText: null);
+    }
+
+    /// <summary>Shared by the trusted remotes and the guest phones (which never get playNow).</summary>
+    private async Task EnqueueAsync(string channel, QueueItem item, bool playNow, bool allowAutoStart, string? toastText)
+    {
         var q = GetChannelQueue(channel);
         int curIdx = GetChannelIndex(channel);
-        bool playNow = GetBool(p, "playNow");
         bool queueWasEnded = channel == "youtube" ? _state.VideoQueueEnded : _state.MusicQueueEnded;
-        bool shouldAutoStart = playNow || q.Count == 0 || curIdx < 0 || queueWasEnded;
+        bool shouldAutoStart = playNow || (allowAutoStart && (q.Count == 0 || curIdx < 0 || queueWasEnded));
 
         if (playNow && curIdx >= 0 && curIdx < q.Count)
         {
@@ -650,9 +663,9 @@ public partial class MainWindow : Window
                 if (channel == "youtube") _state.VideoQueueEnded = false;
                 else _state.MusicQueueEnded = false;
                 SyncLegacyQueueMirror();
-                ShowToast(channel == "youtube"
+                ShowToast(toastText ?? (channel == "youtube"
                     ? $"Vídeo na fila ({q.Count}): {item.Title}"
-                    : $"Música na fila ({q.Count}): {item.Title}");
+                    : $"Música na fila ({q.Count}): {item.Title}"));
                 await BroadcastStateAsync();
             }
         }

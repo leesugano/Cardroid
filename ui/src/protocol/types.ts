@@ -21,6 +21,9 @@ export interface QueueItem {
   source: 'ytmusic' | 'youtube';
   thumbKey: string;
   thumbUrl?: string;
+  /** Passenger name when the item was added from a phone (cardroid.leesugano.space) */
+  addedBy?: string;
+  addedById?: string;
 }
 
 export interface NowPlayingState {
@@ -128,6 +131,26 @@ export interface CardroidState {
   streaming: StreamingState | null;
   toast: ToastState | null;
   ota: OtaState;
+  /** Optional: older hosts don't send it */
+  guests?: GuestAccessState;
+}
+
+export interface GuestDeviceInfo {
+  id: string;
+  name: string;
+  createdUtc: number;
+  lastSeenUtc: number;
+  online: boolean;
+}
+
+export interface GuestAccessState {
+  enabled: boolean;
+  relayConfigured: boolean;
+  relayConnected: boolean;
+  publicUrl: string;
+  pairingUrl: string;
+  onlineCount: number;
+  devices: GuestDeviceInfo[];
 }
 
 export interface SearchResultItem {

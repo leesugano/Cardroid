@@ -1026,3 +1026,9 @@
   background: var(--glass-specular);
   margin: 0 auto;
 }
+
+.guest-qr-sheet {
+  padding: 10px;
+  border-radius: 18px;
+  background: #fff;
+}

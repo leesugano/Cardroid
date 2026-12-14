@@ -5,6 +5,7 @@ import {
   INITIAL_STATE,
 } from '../protocol/types';
 import { transport } from '../protocol/transport';
+import { GuestQr } from '../design-system/GuestQr';
 import {
   BrandLogo,
   IconBluetooth,
@@ -188,6 +189,10 @@ export const TvApp: React.FC = () => {
     }
   }, [state.mode]);
 
+  // Passengers scan this once (cardroid.leesugano.space); only shown while the car is online
+  const guests = state.guests;
+  const guestQrUrl = guests?.enabled && guests.relayConnected ? guests.pairingUrl : '';
+
   const progressPct =
     state.nowPlaying.durationSec > 0
       ? Math.min(100, (state.nowPlaying.positionSec / state.nowPlaying.durationSec) * 100)
@@ -346,6 +351,15 @@ export const TvApp: React.FC = () => {
                     </button>
                   </div>
                 </div>
+                {guestQrUrl && (
+                  <div className="tv-guest-qr">
+                    <GuestQr value={guestQrUrl} size={150} className="tv-guest-qr-code" />
+                    <div className="tv-guest-qr-text">
+                      <strong>Escolha músicas pelo celular</strong>
+                      <span>Escaneie uma vez — depois conecta sozinho</span>
+                    </div>
+                  </div>
+                )}
                 <div className="tv-hero-art">
                   {currentArt ? (
                     <img src={currentArt} alt="" />
@@ -384,6 +398,12 @@ export const TvApp: React.FC = () => {
           {state.mode === 'ytmusic' && (
             <section className="tv-karaoke">
               <div className="tv-now-stage apple-glass">
+                {guestQrUrl && (
+                  <div className="tv-guest-qr compact">
+                    <GuestQr value={guestQrUrl} size={96} className="tv-guest-qr-code" />
+                    <span>Peça sua música</span>
+                  </div>
+                )}
                 <div className="tv-hero-eyebrow" style={{ alignSelf: 'flex-start' }}>
                   <IconMusic size={16} />
                   <span>
@@ -477,7 +497,10 @@ export const TvApp: React.FC = () => {
                           )}
                           <div className="tv-queue-info">
                             <div className="tv-queue-title">{item.title}</div>
-                            <div className="tv-queue-sub">{item.artist}</div>
+                            <div className="tv-queue-sub">
+                              {item.artist}
+                              {item.addedBy ? ` · pedida por ${item.addedBy}` : ''}
+                            </div>
                           </div>
                           <span className="tv-brand-sub tabular">{item.duration}</span>
                         </div>

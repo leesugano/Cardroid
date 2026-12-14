@@ -8,6 +8,7 @@ import {
   SearchResultItem,
 } from '../protocol/types';
 import { transport } from '../protocol/transport';
+import { GuestQr } from '../design-system/GuestQr';
 import {
   BrandLogo,
   IconBack,
@@ -128,6 +129,8 @@ export const RemoteApp: React.FC = () => {
 
   // Power 2-tap safety confirmation & Kiosk 5-tap escape hatch
   const [powerConfirm, setPowerConfirm] = useState<'sleep' | 'shutdown' | null>(null);
+  const [showGuestQr, setShowGuestQr] = useState(false);
+  const [guestConfirm, setGuestConfirm] = useState<string | null>(null); // 'rotate' | 'revokeAll' | 'revoke:<id>'
   const [kioskTaps, setKioskTaps] = useState(0);
   const [thumbTick, setThumbTick] = useState(0);
   const [clock, setClock] = useState('');
@@ -891,6 +894,7 @@ export const RemoteApp: React.FC = () => {
                               <div className="media-title">{q.title}</div>
                               <div className="media-sub">
                                 #{idx + 1} · {q.artist}
+                                {q.addedBy ? ` · 📱 ${q.addedBy}` : ''}
                               </div>
                             </div>
                             <button
@@ -1475,6 +1479,139 @@ export const RemoteApp: React.FC = () => {
                 </button>
               </div>
 
+              {/* Passageiros: celulares que escolhem músicas por cardroid.leesugano.space */}
+              {state.guests && (
+                <div className="settings-group apple-glass">
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <span className="settings-group-title">Celulares dos Passageiros</span>
+                    <span
+                      className="pill-btn subtle tabular"
+                      style={{
+                        fontSize: 11,
+                        background: !state.guests.relayConfigured
+                          ? 'var(--glass-bg-subtle)'
+                          : state.guests.relayConnected
+                            ? 'var(--apple-green)'
+                            : 'var(--apple-orange)',
+                        color: state.guests.relayConfigured ? '#000' : 'var(--label-secondary)',
+                      }}
+                    >
+                      {!state.guests.relayConfigured
+                        ? 'Não configurado'
+                        : state.guests.relayConnected
+                          ? `Online · ${state.guests.onlineCount} agora`
+                          : 'Sem internet'}
+                    </span>
+                  </div>
+
+                  {!state.guests.relayConfigured ? (
+                    <div style={{ fontSize: 13, color: 'var(--label-secondary)', lineHeight: 1.45 }}>
+                      Falta a chave do servidor no CHUWI (RelaySecret em %LOCALAPPDATA%\Cardroid\config.json).
+                    </div>
+                  ) : (
+                    <>
+                      <button
+                        className="settings-row-btn pressable"
+                        onClick={() => {
+                          transport.haptic('light');
+                          transport.send('guests.setEnabled', { enabled: !state.guests!.enabled });
+                        }}
+                      >
+                        <span>Passageiros podem pedir músicas</span>
+                        <span style={{ color: state.guests.enabled ? 'var(--apple-green)' : 'var(--label-secondary)', fontSize: 13 }}>
+                          {state.guests.enabled ? 'Ligado' : 'Desligado'}
+                        </span>
+                      </button>
+
+                      {state.guests.enabled && (
+                        <button
+                          className="settings-row-btn pressable"
+                          onClick={() => {
+                            transport.haptic('light');
+                            setShowGuestQr(true);
+                          }}
+                        >
+                          <span>Mostrar QR code para entrar</span>
+                          <span style={{ color: 'var(--apple-blue)', fontSize: 13 }}>Abrir</span>
+                        </button>
+                      )}
+
+                      {state.guests.devices.length === 0 ? (
+                        <div style={{ fontSize: 13, color: 'var(--label-secondary)', lineHeight: 1.45 }}>
+                          Nenhum celular conectado ainda. Cada pessoa escaneia o QR code uma única vez.
+                        </div>
+                      ) : (
+                        state.guests.devices.map((d) => {
+                          const key = `revoke:${d.id}`;
+                          return (
+                            <div key={d.id} className="settings-row-btn" style={{ gap: 10 }}>
+                              <span style={{ display: 'flex', alignItems: 'center', gap: 8, minWidth: 0 }}>
+                                <span className={`status-dot ${d.online ? 'usb' : ''}`} style={d.online ? undefined : { background: 'var(--label-secondary)', boxShadow: 'none', opacity: 0.6 }} />
+                                <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{d.name}</span>
+                              </span>
+                              <button
+                                className="pill-btn danger pressable"
+                                onClick={() => {
+                                  if (guestConfirm === key) {
+                                    transport.haptic('heavy');
+                                    transport.send('guests.revoke', { deviceId: d.id });
+                                    setGuestConfirm(null);
+                                  } else {
+                                    setGuestConfirm(key);
+                                    window.setTimeout(() => setGuestConfirm((c) => (c === key ? null : c)), 4000);
+                                  }
+                                }}
+                              >
+                                {guestConfirm === key ? 'Confirmar?' : 'Remover'}
+                              </button>
+                            </div>
+                          );
+                        })
+                      )}
+
+                      <div className="power-grid">
+                        <button
+                          className="settings-row-btn pressable"
+                          style={guestConfirm === 'rotate' ? { background: 'var(--apple-orange)', color: '#000', borderColor: 'transparent' } : undefined}
+                          onClick={() => {
+                            if (guestConfirm === 'rotate') {
+                              transport.haptic('heavy');
+                              transport.send('guests.rotateCode');
+                              setGuestConfirm(null);
+                            } else {
+                              setGuestConfirm('rotate');
+                              window.setTimeout(() => setGuestConfirm((c) => (c === 'rotate' ? null : c)), 4000);
+                            }
+                          }}
+                        >
+                          <span>{guestConfirm === 'rotate' ? 'Confirmar?' : 'Novo QR code'}</span>
+                        </button>
+                        <button
+                          className="settings-row-btn pressable"
+                          disabled={state.guests.devices.length === 0}
+                          style={guestConfirm === 'revokeAll' ? { background: 'var(--apple-red)', color: '#fff', borderColor: 'transparent' } : undefined}
+                          onClick={() => {
+                            if (guestConfirm === 'revokeAll') {
+                              transport.haptic('heavy');
+                              transport.send('guests.revokeAll');
+                              setGuestConfirm(null);
+                            } else {
+                              setGuestConfirm('revokeAll');
+                              window.setTimeout(() => setGuestConfirm((c) => (c === 'revokeAll' ? null : c)), 4000);
+                            }
+                          }}
+                        >
+                          <span>{guestConfirm === 'revokeAll' ? 'Confirmar?' : 'Remover todos'}</span>
+                        </button>
+                      </div>
+                      <div style={{ fontSize: 12, color: 'var(--label-secondary)', lineHeight: 1.45 }}>
+                        Novo QR code impede novas entradas com o antigo; quem já entrou continua conectado.
+                      </div>
+                    </>
+                  )}
+                </div>
+              )}
+
               {/* Login Rápido nas Contas */}
               <div className="settings-group apple-glass">
                 <span className="settings-group-title">Contas de Streaming (Login no PC)</span>
@@ -1866,6 +2003,38 @@ export const RemoteApp: React.FC = () => {
               >
                 Confirmar (Enter)
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* PASSENGER QR CODE SHEET */}
+      {showGuestQr && state.guests?.pairingUrl && (
+        <div className="sheet-backdrop" onClick={() => setShowGuestQr(false)}>
+          <div className="sheet-panel apple-glass-strong" onClick={(e) => e.stopPropagation()}>
+            <div className="sheet-handle" />
+            <div className="section-heading" style={{ fontSize: 18 }}>
+              <span>Entrar no Cardroid</span>
+              <button className="pill-btn subtle" onClick={() => setShowGuestQr(false)}>
+                Fechar
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 12, padding: '6px 0 12px' }}>
+              <GuestQr
+                value={state.guests.pairingUrl}
+                size={232}
+                className="guest-qr-sheet"
+              />
+              <div style={{ fontSize: 14, color: 'var(--label-secondary)', textAlign: 'center', lineHeight: 1.45 }}>
+                O passageiro aponta a câmera do celular, digita o nome e pronto.
+                <br />
+                Na próxima viagem ele já entra sozinho.
+              </div>
+              {!state.guests.relayConnected && (
+                <div style={{ fontSize: 13, color: 'var(--apple-orange)', textAlign: 'center' }}>
+                  O CHUWI está sem internet agora — o celular entra assim que ele conectar.
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -11,6 +11,13 @@
     "path": "/ws",
     "note": "Used for USB development via 'adb reverse tcp:48291 tcp:48291' and optional LAN fallback"
   },
+  "guestRelay": {
+    "publicUrl": "https://cardroid.leesugano.space",
+    "hostEndpoint": "wss://cardroid.leesugano.space/host (Authorization: Bearer <RelaySecret>)",
+    "guestEndpoint": "wss://cardroid.leesugano.space/guest (device identified by HttpOnly cookie cardroid_guest)",
+    "pairing": "QR code -> https://cardroid.leesugano.space/#p=<pairing code>; guest.pair trades it for a per-device token stored only as a SHA-256 hash on the car",
+    "note": "Guests never reach the trusted command handler: the car applies its own whitelist after the relay one."
+  },
   "modes": [
     "home",
     "ytmusic",
@@ -46,7 +53,11 @@
       "ota.check",
       "ota.install",
       "ota.transfer.ack",
-      "ping"
+      "ping",
+      "guests.setEnabled",
+      "guests.rotateCode",
+      "guests.revoke",
+      "guests.revokeAll"
     ],
     "hostToRemote": [
       "state.snapshot",
@@ -57,6 +68,37 @@
       "ota.transfer.chunk",
       "ota.transfer.commit",
       "pong"
+    ],
+    "guestToHost": [
+      "guest.pair",
+      "state.request",
+      "youtube.search",
+      "queue.add",
+      "queue.remove",
+      "guest.leave",
+      "ping"
+    ],
+    "hostToGuest": [
+      "relay.status",
+      "guest.paired",
+      "guest.welcome",
+      "guest.notice",
+      "guest.error",
+      "state.snapshot (guest view)",
+      "search.results",
+      "pong"
+    ],
+    "relayToHost": [
+      "relay.guest.open",
+      "relay.guest.msg",
+      "relay.guest.close",
+      "relay.ping"
+    ],
+    "hostToRelay": [
+      "relay.to",
+      "relay.auth",
+      "relay.kick",
+      "relay.broadcast"
     ]
   }
 }

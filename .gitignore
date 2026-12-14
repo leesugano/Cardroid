@@ -1,5 +1,6 @@
 # Node / UI
 ui/node_modules/
+relay/node_modules/
 ui/dist/
 
 # .NET / Windows Host
@@ -24,3 +25,6 @@ release/
 Thumbs.db
 .vs/
 .idea/
+
+# Local secrets (relay key for the car, never committed)
+*.local.txt

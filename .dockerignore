@@ -1,0 +1,11 @@
+# Only ui/ and relay/ are needed to build the Cardroid relay image
+.git
+.github
+android
+host
+release
+scripts
+shared
+**/node_modules
+**/dist
+*.local.txt

@@ -1,0 +1,18 @@
+{
+  "name": "cardroid-relay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Relay between the Cardroid car PC and passengers' phones (cardroid.leesugano.space)",
+  "type": "module",
+  "main": "server.mjs",
+  "scripts": {
+    "start": "node server.mjs",
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}

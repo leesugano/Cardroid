@@ -40,6 +40,8 @@ public sealed class QueueItem
     public string Source { get; set; } = "ytmusic"; // "ytmusic" | "youtube"
     public string ThumbKey { get; set; } = "";
     public string? ThumbUrl { get; set; }
+    public string? AddedBy { get; set; }   // passenger name when added from a phone (guest page)
+    public string? AddedById { get; set; } // passenger device id (lets that phone remove its own songs)
 }
 
 public sealed class NowPlayingState
@@ -149,6 +151,7 @@ public sealed class CardroidState
     public StreamingState? Streaming { get; set; }
     public ToastState? Toast { get; set; }
     public OtaState Ota { get; set; } = new();
+    public GuestAccessState Guests { get; set; } = new();
 }
 
 public sealed class SearchResultItem
